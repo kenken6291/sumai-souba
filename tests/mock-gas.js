@@ -75,6 +75,10 @@ function sampleFetch(over = {}) {
       if (over.gemini) { const r = over.gemini(url, o); if (r) return r; }
       if (url.endsWith('/interactions')) return { body: { steps: [{ type: 'model_output', content: [{ type: 'audio', data: wav().toString('base64') }] }] } };
       const b = JSON.parse(o.payload);
+      if (b.tools) {
+        const t = '丸の内レジデンス、家賃25万円、1LDK、45㎡、東京駅 徒歩6分\n神田ハイツ、家賃18万円、1K、28㎡、神田駅 徒歩4分', end = (s) => Buffer.byteLength(t.slice(0, t.indexOf(s) + s.length));
+        return { body: { candidates: [{ content: { parts: [{ text: t }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://example.com/a', title: 'example.com' } }, { web: { uri: 'javascript:alert(1)', title: 'x' } }, { web: { uri: 'https://example.org/b', title: 'example.org' } }], groundingSupports: [{ segment: { endIndex: end('徒歩6分') }, groundingChunkIndices: [0, 1] }, { segment: { startIndex: 5, endIndex: end('徒歩4分') }, groundingChunkIndices: [2] }], searchEntryPoint: { renderedContent: '<div>Google: 丸の内 賃貸</div>' } } }] } };
+      }
       const text = b.generationConfig.responseMimeType ? JSON.stringify({ title: '現地見学会', date: '2027-01-16', startTime: '10:00', endTime: '16:00', place: '千代田区丸の内', memo: '予約不要', unsure: ['date'] }) : '**この地域**のマンションは、近い条件の取引をもとにした目安です。';
       return { body: { candidates: [{ content: { parts: [{ text: '考え中', thought: true }, { text }] } }] } };
     }

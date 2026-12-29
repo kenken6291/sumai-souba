@@ -194,3 +194,31 @@ test('AIの1日の上限', () => {
   const gas = createGas({ fetch: sampleFetch(), props: { DAILY_AI_LIMIT: '2' } }), t = member(gas, 'a@example.com', 'a');
   ok(gas.call('tts', { text: 'あ。' }, t)); ok(gas.call('tts', { text: 'あ。' }, t)); ok(gas.call('tts', { text: 'い。' }, t)); ng(gas.call('tts', { text: 'う。' }, t), 'QUOTA');
 });
+
+test('募集中の物件：出典のある答えだけを返し、保存しない。番地は検索に使わない', () => {
+  const gas = setup(), t = member(gas, 'a@example.com', 'a');
+  const id = ok(gas.call('search', { input: '東京都千代田区丸の内1-9-1', kind: 'condo', area: '70' }, t)).resultId;
+  const before = gas.cache.size, d = ok(gas.call('findListings', { resultId: id, deal: 'rent' }, t));
+  assert.equal(d.sources[0].url, 'https://example.com/a'); assert.equal(d.sources[1], null); assert.ok(d.suggestions); assert.equal(gas.cache.size, before);
+  const q = gas.requests.at(-1); assert.match(q.url, /gemini-helium:/); assert.ok(JSON.parse(q.payload).tools[0].google_search); assert.ok(!/９番|35\.68/.test(q.payload));
+  ok(gas.call('findListings', { resultId: id, deal: 'buy', mode: 'auto' }, t)); assert.match(gas.requests.at(-1).payload, /マンション/);
+  ng(gas.call('findListings', { resultId: id, deal: 'x' }, t), 'INPUT'); ng(gas.call('findListings', { resultId: id, deal: 'rent' }), 'AUTH');
+});
+
+test('募集中の物件：無料枠のキーが断られたら次へ。出典なしは表示しない', () => {
+  const run = (gemini) => { const gas = setup({ gemini }), t = member(gas, 'a@example.com', 'a'); const id = ok(gas.call('search', { input: '35.68, 139.76' }, t)).resultId; const n = gas.mails.length; return { gas, r: gas.call('findListings', { resultId: id, deal: 'rent' }, t), sent: () => gas.mails.length - n }; };
+  assert.equal(run((u, o) => (o.headers['x-goog-api-key'] === 'K1' ? { code: 400, body: 'x' } : null)).r.ok, true);
+  const all = run(() => ({ code: 429, body: 'x' })); ng(all.r, 'AI'); assert.equal(all.sent(), 0);
+  ng(run(() => ({ body: { candidates: [{ content: { parts: [{ text: '架空の物件、家賃1万円' }] } }] } })).r, 'NONE');
+});
+
+test('募集サイトのURL：47都道府県すべてで地方番号が合う', () => {
+  const vm = require('vm'), w = { Souba: {}, addEventListener() {} }, el = () => ({ append() {}, setAttribute() {}, style: { setProperty() {} } });
+  w.Souba.h = el; vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../frontend/js/result.js'), 'utf8'), { window: w, document: {} });
+  const yahoo = { '01': [1], '02': [2, 3, 4, 5, 6, 7], '03': [8, 9, 10, 11, 12, 13, 14, 19], '04': [15, 16, 17, 18, 20], '05': [21, 22, 23, 24], '06': [25, 26, 27, 28, 29, 30], '07': [31, 32, 33, 34, 35], '08': [36, 37, 38, 39], '09': [40, 41, 42, 43, 44, 45, 46, 47] };
+  let n = 0;
+  for (const [reg, prefs] of Object.entries(yahoo)) for (const p of prefs) { const c = String(p).padStart(2, '0') + '201'; assert.equal(w.Souba._listingLinks(c)[0].sites[1][1], `https://realestate.yahoo.co.jp/rent/search/${reg}/${c.slice(0, 2)}/${c}/`); n++; }
+  assert.equal(n, 47);
+  for (const [c, ar] of [['13101', '030'], ['27128', '060'], ['20201', '040'], ['19201', '040'], ['34101', '080'], ['37201', '070']]) assert.equal(w.Souba._listingLinks(c)[0].sites[0][1], `https://suumo.jp/jj/chintai/ichiran/FR301FC001/?ar=${ar}&bs=040&ta=${c.slice(0, 2)}&sc=${c}`);
+  assert.equal(w.Souba._listingLinks('x').length, 0);
+});

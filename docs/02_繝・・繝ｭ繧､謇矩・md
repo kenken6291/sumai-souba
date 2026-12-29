@@ -71,4 +71,5 @@ URLをリポジトリに置きたくないときは、Settings → Secrets and v
 | 「メールを送る設定が済んでいない」 | 手順1の承認と、MAIL_FROM のつづり |
 | 価格が「APIキーが未設定／使えない」 | REINFOLIB_API_KEY。GASで `checkSettings` を実行すると設定状況がわかります |
 | 「記録番号 xxxxxxxx」と出る | スプレッドシートの Logs で同じ番号を探す |
+| 「AIでの物件探しは今使えません」 | Google検索機能は有料枠のキーが必要な場合があります。Google AI Studio でキーの請求設定を確認（有料枠は月5,000検索まで無料、超えると1,000検索ごとに14ドル） |
 | 会員を止めたい | Users の `status` を `stopped` にする |

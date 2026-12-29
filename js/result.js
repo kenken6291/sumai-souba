@@ -84,6 +84,50 @@
       h('tbody', {}, r.land.map((l) => h('tr', {}, h('td', {}, l.name), h('td', {}, l.use), h('td', { class: 'n' }, Math.round(l.price).toLocaleString() + '円'), h('td', { class: 'n' }, l.change === null ? '―' : (l.change > 0 ? '+' : '') + l.change + '%'), h('td', { class: 'n' }, l.d === undefined ? '―' : l.d.toLocaleString() + 'm'), h('td', {}, l.at)))))));
   }
 
+  /* ---------- 募集中の物件 ---------- */
+  // 都道府県番号 → 各サイトの地方番号
+  const region = (pref, table) => table[table.findIndex(([max]) => pref <= max)][1];
+  const SUUMO = [[1, '010'], [7, '020'], [14, '030'], [20, '040'], [24, '050'], [30, '060'], [35, '080'], [39, '070'], [47, '090']];
+  const YAHOO = [[1, '01'], [7, '02'], [14, '03'], [18, '04'], [19, '03'], [20, '04'], [24, '05'], [30, '06'], [35, '07'], [39, '08'], [47, '09']];
+  function listingLinks(code) {
+    if (!/^\d{5}$/.test(code || '')) return [];
+    const p = code.slice(0, 2), sr = region(+p, SUUMO), yr = region(+p, YAHOO);
+    const suumo = (bs) => (bs === '040' ? 'https://suumo.jp/jj/chintai/ichiran/FR301FC001/' : 'https://suumo.jp/jj/bukken/ichiran/JJ012FC001/') + `?ar=${sr}&bs=${bs}&ta=${p}&sc=${code}`;
+    const yahoo = (path) => `https://realestate.yahoo.co.jp/${path}/search/${yr}/${p}/${code}/`;
+    return [['rent', '賃貸', '040', 'rent'], ['condo', '中古マンション', '011', 'used/mansion'], ['house', '中古の戸建', '021', 'used/house'], ['house', '新築の戸建', '020', 'new/house'], ['land', '土地', '030', 'land']]
+      .map(([kind, label, bs, path]) => ({ kind, label, sites: [['SUUMO', suumo(bs)], ['Yahoo!不動産', yahoo(path)]] }));
+  }
+
+  /** 答えは書き換えず、根拠になった文の後ろに出典番号を付ける（位置はUTF-8のバイト数で届く） */
+  function groundedText(d) {
+    const bytes = new TextEncoder().encode(d.text), dec = new TextDecoder(), out = [];
+    let at = 0;
+    d.supports.filter((s) => s.end > 0 && s.end <= bytes.length).sort((a, b) => a.end - b.end).forEach((s) => {
+      out.push(dec.decode(bytes.slice(at, s.end))); at = Math.max(at, s.end);
+      s.src.filter((i) => d.sources[i]).forEach((i) => out.push(h('a', { class: 'cite', href: d.sources[i].url, target: '_blank', rel: 'noopener', 'aria-label': `出典${i + 1} ${d.sources[i].title}` }, String(i + 1))));
+    });
+    out.push(dec.decode(bytes.slice(at)));
+    return h('p', { class: 'talk' }, out);
+  }
+
+  function listingBlock(r, ids, own) {
+    const all = listingLinks(r.place.code), out = h('div', { 'aria-live': 'polite' });
+    if (!all.length) return null;
+    const line = (x) => h('div', { class: 'find-row' }, h('b', {}, x.label), h('span', { class: 'row' }, x.sites.map(([n, u]) => h('a', { class: 'btn-quiet', href: u, target: '_blank', rel: 'noopener', 'aria-label': `${n}で${r.place.city}の${x.label}を見る` }, n))));
+    const buy = all.filter((x) => x.kind !== 'rent').sort((a, b) => (b.kind === r.spec.kind) - (a.kind === r.spec.kind)); // しらべた種類を先に
+    const search = (deal, label) => h('button', { class: 'btn', type: 'button', onclick: (e) => busy(e.currentTarget, '探しています…', async () => {
+      out.replaceChildren(h('p', { class: 'sub' }, '募集中の物件をGoogle検索で探しています。1分ほどかかることがあります。'));
+      let d;
+      try { d = await call('findListings', { ...ids(), ...aiOptions(), deal }); } catch (x) { out.replaceChildren(h('p', { class: 'notice' }, x.message)); return; }
+      const sug = d.suggestions && h('iframe', { class: 'suggest', title: 'Google検索の候補', sandbox: 'allow-popups allow-popups-to-escape-sandbox', srcdoc: '<base target="_blank">' + d.suggestions });
+      out.replaceChildren(h('h3', {}, label), groundedText(d), h('ol', { class: 'sources' }, d.sources.map((s, i) => s && h('li', { value: i + 1 }, h('a', { href: s.url, target: '_blank', rel: 'noopener' }, s.title)))), sug || '',
+        h('p', { class: 'sub' }, 'AIがGoogle検索で見つけた内容です。募集が終わっていたり、金額が変わっていたりすることがあるので、必ずリンク先で確かめてください。この結果は保存されません。'));
+    }) }, label);
+    return h('section', { class: 'panel block noprint' }, h('h2', {}, '募集中の物件'), h('p', {}, `${r.place.pref}${r.place.city}で募集中の物件を、各サイトで開きます。`),
+      h('div', { class: 'finds' }, h('div', {}, h('h3', {}, '借りる'), all.filter((x) => x.kind === 'rent').map(line)), h('div', {}, h('h3', {}, '買う'), buy.map(line))),
+      own && [h('h3', {}, 'AIに探してもらう'), h('p', { class: 'sub' }, `${r.place.town || r.place.city}の近くで募集中の物件を、ここに一覧で表示します。`), h('div', { class: 'row field' }, search('rent', '賃貸を探す'), search('buy', '販売中を探す')), out]);
+  }
+
   /* ---------- 地図 ---------- */
   function mapBlock(r, onMove) {
     const box = h('div', { class: 'map', 'aria-label': '対象地点の地図' }), p = r.place;
@@ -174,9 +218,10 @@
       opt.canSpeak && h('div', { class: 'block noprint' }, speechRow(r, opt.ids, opt.own)),
       mapBlock(r, opt.onMove),
       h('section', { class: 'block' }, h('h2', {}, '周辺の相場'), rentBlock(r), ['house', 'condo', 'land'].filter((k) => r.sections[k]).map((k) => ruler(r.sections[k], e && e.kind === k ? e : null)), landBlock(r)),
+      listingBlock(r, opt.ids, opt.own),
       opt.own ? [aiBlock(r, opt.ids), assetBlock(r, opt.ids)] : r.comment && h('section', { class: 'block' }, h('h2', {}, 'AIの解説'), h('p', { class: 'talk' }, r.comment)));
   }
 
   window.addEventListener('scroll', hideTip, { passive: true });
-  Object.assign(S, { renderResult, aiSettings, aiOptions, segment, copy, KIND });
+  Object.assign(S, { renderResult, aiSettings, aiOptions, segment, copy, KIND, _listingLinks: listingLinks });
 })();

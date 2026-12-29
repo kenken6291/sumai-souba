@@ -1,0 +1,196 @@
+const test = require('node:test'), assert = require('node:assert'), fs = require('fs'), path = require('path');
+const { createGas, sampleFetch } = require('./mock-gas.js');
+const ALL = { notice: true, disclaimer: true, responsibility: true, dispute: true };
+const pwOf = (gas) => gas.mails.filter((m) => /仮パスワード：/.test(m.body)).at(-1).body.match(/仮パスワード： (\S+)/)[1];
+const ok = (r) => { assert.equal(r.ok, true, JSON.stringify(r)); return r.data; };
+const ng = (r, code) => { assert.equal(r.ok, false); assert.equal(r.code, code, r.message); };
+const setup = (over) => createGas({ fetch: sampleFetch(over) });
+function member(gas, email, nick) {
+  ok(gas.call('register', { email, nickname: nick, consents: ALL }));
+  const s = ok(gas.call('login', { email, password: pwOf(gas) }));
+  ok(gas.call('changePassword', { newPassword: 'newpass123' }, s.token));
+  return s.token;
+}
+
+test('同意が1つでも欠けると登録できない', () => {
+  const gas = setup();
+  for (const k of Object.keys(ALL)) ng(gas.call('register', { email: 'a@example.com', nickname: 'a', consents: { ...ALL, [k]: false } }), 'CONSENT');
+  assert.equal(gas.mails.length, 0);
+});
+
+test('仮パスワードは MAIL_FROM から届き、変更するまで他の機能は使えない', () => {
+  const gas = setup();
+  ok(gas.call('register', { email: 'A@Example.com', nickname: '=1+1', consents: ALL }));
+  assert.equal(gas.mails[0].from, 'info@example.com');
+  const s = ok(gas.call('login', { email: 'a@example.com', password: pwOf(gas) }));
+  assert.equal(s.user.mustChange, true); assert.equal(s.user.nickname, '=1+1');
+  ng(gas.call('search', { input: '東京都千代田区丸の内1-9-1' }, s.token), 'MUST_CHANGE');
+  ng(gas.call('listRecords', { scope: 'members' }, s.token), 'AUTH');
+  ng(gas.call('changePassword', { newPassword: 'short1' }, s.token), 'INPUT');
+  ng(gas.call('changePassword', { newPassword: pwOf(gas) }, s.token), 'INPUT');
+  ok(gas.call('changePassword', { newPassword: 'newpass123' }, s.token));
+  ok(gas.call('listRecords', { scope: 'mine' }, s.token));
+  ng(gas.call('login', { email: 'a@example.com', password: pwOf(gas) }), 'LOGIN');
+  ok(gas.call('login', { email: 'a@example.com', password: 'newpass123' }));
+});
+
+test('MAIL_FROM が使えないときは所有者のアドレスで送らずに止める', () => {
+  const gas = createGas({ fetch: sampleFetch(), aliases: [] });
+  ng(gas.call('register', { email: 'a@example.com', nickname: 'a', consents: ALL }), 'MAIL');
+  assert.equal(gas.mails.length, 0); assert.equal(gas.sheets.Users.d.length, 1);
+});
+
+test('再発行しても元のパスワードは使え、仮パスワードでは変更を求める', () => {
+  const gas = setup(); member(gas, 'a@example.com', 'a');
+  ok(gas.call('forgotPassword', { email: 'a@example.com' }));
+  ok(gas.call('forgotPassword', { email: 'nobody@example.com' }));
+  assert.ok(!gas.mails.some((m) => m.to === 'nobody@example.com'));
+  assert.equal(ok(gas.call('login', { email: 'a@example.com', password: 'newpass123' })).user.mustChange, false);
+  const s = ok(gas.call('login', { email: 'a@example.com', password: pwOf(gas) }));
+  assert.equal(s.user.mustChange, true);
+  ok(gas.call('changePassword', { newPassword: 'another456' }, s.token));
+  ng(gas.call('login', { email: 'a@example.com', password: 'newpass123' }), 'LOGIN');
+});
+
+test('5回間違えるとロックされる', () => {
+  const gas = setup(); member(gas, 'a@example.com', 'a');
+  for (let i = 0; i < 5; i++) ng(gas.call('login', { email: 'a@example.com', password: 'wrong' }), 'LOGIN');
+  ng(gas.call('login', { email: 'a@example.com', password: 'newpass123' }), 'LOCKED');
+});
+
+test('住所・座標・度分秒・GoogleマップURL・共有文のどれでも場所がわかる', () => {
+  const gas = setup({ any: (url) => (url === 'https://maps.app.goo.gl/abc' ? { code: 302, headers: { Location: 'https://www.google.com/maps/place/X/@35.6,139.7,17z/data=!3m1!4b1!4m6!8m2!3d35.681!4d139.767' } } : url === 'https://maps.app.goo.gl/evil' ? { code: 302, headers: { Location: 'https://evil.example/' } } : null) });
+  const P = (s) => gas.run(`resolvePlace_(${JSON.stringify(s)})`);
+  assert.equal(P('〒100-0005 東京都千代田区丸の内１−９−１').lat, 35.681252);
+  assert.equal(P('東京都千代田区丸の内1-9-1').area, '東京都千代田区丸の内一丁目');
+  assert.deepEqual([P('(35.681236, 139.767125)').lat, P('35.681236,139.767125').lng], [35.681236, 139.767125]);
+  assert.ok(Math.abs(P(`35°40'52.4"N 139°46'01.7"E`).lat - 35.681222) < 1e-5);
+  assert.equal(P('東京駅\nhttps://maps.app.goo.gl/abc').lat, 35.681);
+  assert.equal(P('https://www.google.com/maps?q=35.5,139.5').lat, 35.5);
+  assert.equal(P('https://www.google.co.jp/maps/search/?api=1&query=35.5%2C139.5').lng, 139.5);
+  for (const bad of ['https://evil.example/@35.1,139.1', 'https://maps.app.goo.gl/evil', '存在しない場所', 'https://www.google.com.evil.example/maps?q=35.5,139.5']) assert.throws(() => P(bad));
+  assert.ok(!gas.requests.some((r) => r.url.includes('evil.example')));
+});
+
+test('町名の比較：丁目・条・表記ゆれ', () => {
+  const gas = setup(), k = (s) => gas.run(`townKey_(${JSON.stringify(s)})`);
+  assert.equal(k('丸の内一丁目'), k('丸の内')); assert.equal(k('南三条西十一丁目'), k('南３条西')); assert.equal(k('霞ヶ関'), k('霞が関'));
+});
+
+test('検索：推定は実際の取引の単価から計算され、関係者間取引や事務所は除かれる', () => {
+  const gas = setup(), t = member(gas, 'a@example.com', 'a');
+  const { result: r } = ok(gas.call('search', { input: '東京都千代田区丸の内1-9-1', kind: 'condo', area: '７０', year: '2010' }, t));
+  assert.equal(r.spec.area, 70); assert.ok(r.estimate.low <= r.estimate.mid && r.estimate.mid <= r.estimate.high);
+  assert.ok(Math.abs(r.estimate.mid / 70 / r.estimate.unit - 1) < 0.01);
+  assert.ok(r.sections.condo.count && r.sections.house.count && r.sections.land.count);
+  assert.equal(r.rent.rows[0].month, 178000); assert.equal(r.rent.monthly, 287000); assert.equal(r.land.length, 3); assert.equal(r.notices.length, 0);
+  const n = gas.run(`normalizeTrade_({Type:'宅地(土地)',TradePrice:'1000',Area:'10',Remarks:'関係者間取引'})`); assert.equal(n, null);
+  assert.equal(gas.run(`normalizeTrade_({Type:'宅地(土地と建物)',TradePrice:'1000',Area:'10',Use:'共同住宅'})`), null);
+  ng(gas.call('search', { input: '東京都', kind: 'constructor' }, t), 'INPUT');
+});
+
+test('価格APIが使えないときは、推定を作らず理由を出す', () => {
+  const gas = createGas({ fetch: sampleFetch(), props: { REINFOLIB_API_KEY: '' } }), t = member(gas, 'a@example.com', 'a');
+  const { result: r } = ok(gas.call('search', { input: '東京都千代田区丸の内1-9-1' }, t));
+  assert.equal(r.estimate, null); assert.equal(r.notices.length, 2); assert.ok(r.rent);
+});
+
+test('Geminiのキーは1→2→3の順に切り替わる', () => {
+  for (const code of [429, 401, 403, 503]) {
+    const gas = setup({ gemini: (u, o) => (o.headers['x-goog-api-key'] !== 'K3' ? { code, body: 'x' } : null) }), t = member(gas, 'a@example.com', 'a');
+    const id = ok(gas.call('search', { input: '35.68, 139.76' }, t)).resultId;
+    const a = ok(gas.call('explain', { resultId: id }, t));
+    assert.equal(a.text, 'この地域のマンションは、近い条件の取引をもとにした目安です。');
+    assert.deepEqual(gas.requests.filter((r) => r.url.includes('generative')).map((r) => r.headers['x-goog-api-key']), ['K1', 'K2', 'K3']);
+  }
+  const gas = setup({ gemini: () => ({ code: 429, body: 'x' }) }), t = member(gas, 'a@example.com', 'a');
+  const id = ok(gas.call('search', { input: '35.68, 139.76' }, t)).resultId;
+  ng(gas.call('explain', { resultId: id }, t), 'AI');
+  assert.ok(gas.mails.some((m) => m.to === 'admin-secret@example.com' && /AI/.test(m.subject)));
+});
+
+test('モードは2つだけ。既定はヘリウム・低。番地や座標はAIに渡らない', () => {
+  const gas = setup(), t = member(gas, 'a@example.com', 'a');
+  const id = ok(gas.call('search', { input: '東京都千代田区丸の内1-9-1' }, t)).resultId;
+  ok(gas.call('explain', { resultId: id }, t));
+  const last = () => { const r = gas.requests.filter((x) => x.url.includes(':generateContent')).at(-1); return { url: r.url, body: JSON.parse(r.payload), raw: r.payload }; };
+  assert.match(last().url, /gemini-helium:/); assert.equal(last().body.generationConfig.thinkingConfig.thinkingLevel, 'LOW');
+  assert.ok(!/９番|35\.68/.test(last().raw));
+  ok(gas.call('explain', { resultId: id, mode: 'auto', think: 'high', question: '高いですか' }, t));
+  assert.match(last().url, /flash-lite/); assert.equal(last().body.generationConfig.thinkingConfig.thinkingLevel, 'HIGH');
+  for (const m of ['ne' + 'on', 'car' + 'bon', 'gemini-4-ne' + 'on', '__proto__']) ng(gas.call('explain', { resultId: id, mode: m }, t), 'MODE');
+});
+
+test('除外モードの名前が、画面にもサーバーにも一切ない', () => {
+  const re = new RegExp(['ne' + 'on', 'car' + 'bon', 'ネ' + 'オン', 'カー' + 'ボン'].join('|'), 'i');
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.name === 'vendor' ? [] : e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  for (const f of ['frontend', 'gas'].flatMap((d) => walk(path.join(__dirname, '..', d)))) assert.ok(!re.test(fs.readFileSync(f, 'utf8')), f);
+});
+
+test('読み上げ：冒頭の指示文を取り除き、本文は残す', () => {
+  const gas = setup(), f = (s) => gas.run(`sanitizeForSpeech_(${JSON.stringify(s)})`);
+  for (const s of ['次の文章を明るい声で読み上げてください：本文です。', '落ち着いた口調で読み上げてください。本文です。', 'ゆっくり朗読してください\n本文です。', '「ナレーション」：本文です。', '以下の文を自然に読んでください。原稿：本文です。', 'はい、承知しました。本文です。', '明るく読み上げて：本文です。', '**本文です。**']) assert.equal(f(s), '本文です。', s);
+  assert.equal(f('この資料を読んで、価格を確かめました。次です。'), 'この資料を読んで、価格を確かめました。次です。');
+  assert.equal(f('70㎡で3,000万円〜4,000万円'), '70平方メートルで3,000万円から4,000万円');
+  const t = member(gas, 'a@example.com', 'a'); ok(gas.call('tts', { text: '元気に読み上げてください：丸の内の相場です。' }, t));
+  const c = JSON.parse(gas.requests.at(-1).payload).input[0].content[0];
+  assert.equal(c.text, '丸の内の相場です。'); assert.equal(c.annotations[0].type, 'speech_metadata');
+});
+
+test('公開範囲：既定は非公開。4つの範囲が、詳細・写真・一覧のすべてで守られる', () => {
+  const gas = setup(), a = member(gas, 'a@example.com', '親'), b = member(gas, 'b@example.com', '友人'), c = member(gas, 'c@example.com', '他人');
+  const jpg = { mime: 'image/jpeg', data: Buffer.from('test').toString('base64') };
+  const id = ok(gas.call('saveEvent', { event: { title: '見学会', date: '2027-02-30' }, image: jpg }, a)).recordId;
+  assert.equal(ok(gas.call('getRecord', { recordId: id }, a)).visibility, 'private');
+  assert.equal(ok(gas.call('getRecord', { recordId: id }, a)).data.date, '');
+  const seen = () => [undefined, b, c].map((t) => { const x = gas.call('getRecord', { recordId: id }, t).ok; assert.equal(gas.call('getPhoto', { recordId: id }, t).ok, x); return x; });
+  assert.deepEqual(seen(), [false, false, false]);
+  const m = ok(gas.call('listMembers', { recordId: id }, a)); assert.equal(m.length, 2); assert.ok(!JSON.stringify(m).includes('@'));
+  ok(gas.call('setShare', { recordId: id, code: m.find((x) => x.nickname === '友人').code, on: true }, a));
+  assert.deepEqual(seen(), [false, false, false], '指定しただけでは公開されない');
+  const set = (v) => ok(gas.call('updateRecord', { recordId: id, visibility: v }, a));
+  set('selected'); assert.deepEqual(seen(), [false, true, false]); assert.equal(ok(gas.call('listRecords', { scope: 'shared' }, b)).length, 1); assert.equal(ok(gas.call('listRecords', { scope: 'shared' }, c)).length, 0);
+  set('members'); assert.deepEqual(seen(), [false, true, true]);
+  set('public'); assert.deepEqual(seen(), [true, true, true]); assert.equal(ok(gas.call('listRecords', { scope: 'public' })).length, 1);
+  set('private'); assert.deepEqual(seen(), [false, false, false]);
+  for (const act of ['updateRecord', 'deleteRecord', 'listMembers', 'setShare']) ng(gas.call(act, { recordId: id, visibility: 'public' }, b), 'NOT_FOUND');
+});
+
+test('公開しても番地と正確な位置は隠れ、本人が許可したときだけ見える', () => {
+  const gas = setup(), a = member(gas, 'a@example.com', 'a');
+  const s = ok(gas.call('search', { input: '東京都千代田区丸の内1-9-1' }, a));
+  const id = ok(gas.call('saveProperty', { resultId: s.resultId }, a)).recordId;
+  ok(gas.call('updateRecord', { recordId: id, visibility: 'public' }, a));
+  const text = JSON.stringify(ok(gas.call('getRecord', { recordId: id })));
+  assert.ok(!/９番|35\.681|139\.767/.test(text)); assert.ok(/丸の内一丁目/.test(text));
+  ok(gas.call('updateRecord', { recordId: id, showDetail: true }, a));
+  assert.ok(/９番/.test(JSON.stringify(ok(gas.call('getRecord', { recordId: id })))));
+});
+
+test('Drive保存とEarth Studio用KML。他人のファイルは取れない', () => {
+  const gas = setup(), a = member(gas, 'a@example.com', 'a'), b = member(gas, 'b@example.com', 'b');
+  const rid = ok(gas.call('search', { input: '35.68, 139.76' }, a)).resultId;
+  for (const what of ['report', 'kml']) ok(gas.call('saveToDrive', { resultId: rid, what }, a));
+  ng(gas.call('saveToDrive', { resultId: rid, what: 'audio', data: 'AAAA' }, a), 'INPUT');
+  const files = ok(gas.call('listFiles', {}, a)); assert.equal(files.length, 2); assert.equal(ok(gas.call('listFiles', {}, b)).length, 0);
+  ng(gas.call('getFile', { fileId: files[0].fileId }, b), 'NOT_FOUND');
+  assert.match(Buffer.from(ok(gas.call('getFile', { fileId: files.find((f) => /kml/.test(f.name)).fileId }, a)).data, 'base64').toString(), /<coordinates>139\.76,35\.68,0/);
+  ng(gas.call('explain', { resultId: rid }, b), 'EXPIRED');
+  ng(gas.call('deleteAccount', { password: 'x' }, a), 'INPUT'); ok(gas.call('deleteAccount', { password: 'newpass123' }, a));
+  assert.equal(gas.sheets.Files.d.length, 1); ng(gas.call('me', {}, a), 'AUTH');
+});
+
+test('ADMIN_EMAILS・所有者メール・APIキーは、どの応答にも出ない', () => {
+  const gas = setup({ any: (u) => { if (u.includes('mreverse') && u.includes('lat=31')) throw new Error('failed: ' + u + ' EK K1 RK'); } }), t = member(gas, 'a@example.com', 'a');
+  const s = ok(gas.call('search', { input: '35.68, 139.76' }, t));
+  const outs = [s, gas.call('me', {}, t), gas.call('search', { input: '31.0, 139.0' }, t), gas.raw('{'), gas.raw('null'), gas.call('toString', {}, t), JSON.parse(gas.run('doGet()').text)];
+  assert.equal(outs[2].code, 'SERVER'); assert.ok(!/EK|K1|RK/.test(gas.sheets.Logs.d.at(-2)[3]));
+  assert.ok(!/admin-secret|owner-private|"K1"|"RK"/.test(JSON.stringify(outs)));
+  const front = fs.readdirSync(path.join(__dirname, '../frontend/js')).map((f) => fs.readFileSync(path.join(__dirname, '../frontend/js', f), 'utf8')).join('');
+  assert.ok(!/ADMIN_EMAILS|GEMINI_API_KEY/.test(front));
+});
+
+test('AIの1日の上限', () => {
+  const gas = createGas({ fetch: sampleFetch(), props: { DAILY_AI_LIMIT: '2' } }), t = member(gas, 'a@example.com', 'a');
+  ok(gas.call('tts', { text: 'あ。' }, t)); ok(gas.call('tts', { text: 'あ。' }, t)); ok(gas.call('tts', { text: 'い。' }, t)); ng(gas.call('tts', { text: 'う。' }, t), 'QUOTA');
+});

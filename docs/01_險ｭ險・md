@@ -1,0 +1,80 @@
+# 設計
+
+## 1. ディレクトリ構成
+
+```
+sumai-souba/
+├─ frontend/                 GitHub Pages で公開する部分
+│  ├─ index.html
+│  ├─ css/style.css
+│  ├─ js/config.js           GASのURLとバージョン（見本は config.example.js）
+│  ├─ js/api.js              通信・共通部品
+│  ├─ js/voice.js            途切れない音声入力、読み上げ
+│  ├─ js/result.js           価格のものさし、地図、AI、Drive／Earth Studio
+│  ├─ js/app.js              ログイン、検索、イベント、記録、公開範囲、使い方
+│  └─ vendor/leaflet/        地図ライブラリ（同梱）
+├─ gas/Code.gs, appsscript.json
+├─ docs/
+├─ tests/                    模擬GASによる自動テスト
+└─ .github/workflows/pages.yml  テスト → 設定の確認 → 公開
+```
+
+## 2. 設計方針
+
+**価格はAIに作らせない。** 推定価格は、公開されている実際の取引の「1㎡単価 × 面積」で計算します。中央値を推定額、25〜75％を目安の幅とします。取引は次の順に範囲を広げて選び、どこで決まったかを画面に出します。
+
+1. 同じ町名で条件が近い（面積0.6〜1.67倍、築年±10年）5件以上
+2. 同じ町名 12件以上（条件が未入力なら5件以上）
+3. 市区町村で条件が近い 5件以上
+4. 市区町村全体
+
+関係者間取引・競売など事情のある取引と、事務所・一棟アパートなどは除きます。APIが使えないときは推定を出さず、理由を表示します。
+
+**番地は守る。** 記録を公開しても、本人以外には町名までと約1km単位の位置だけを返します。詳しい位置は本人が許可したときだけ見えます。AIにも番地と座標は渡しません。
+
+**判定はサーバーで行う。** 公開範囲、仮パスワード中の制限、AIモード、同意は、画面の表示に関係なくGAS側で確かめます。
+
+## 3. スプレッドシート
+
+| シート | 列 | 補足 |
+|---|---|---|
+| Users | user_id, email, nickname, member_code, pw_salt, pw_hash, must_change, temp_salt, temp_hash, temp_expires, status, listed, consent_version, consent_at, fail_count, lock_until, created_at, last_login_at | パスワードはハッシュだけを保存。`status` を `stopped` にすると利用停止 |
+| Sessions | token_hash, user_id, force_change, expires_at | 有効24時間 |
+| Records | record_id, owner_id, kind, title, note, visibility, show_detail, data_json, photo_id, created_at, updated_at | kind は property／event。visibility の初期値は private |
+| Shares | record_id, user_id, created_at | 指定した会員 |
+| Files | file_id, owner_id, record_id, drive_id, name, mime, size, created_at | Drive上のファイル |
+| Usage | day, user_id, count | AIの1日の利用回数 |
+| Logs | at, log_id, action, message | 想定外のエラー。APIキーは伏せ字 |
+
+## 4. 公開範囲
+
+| 値 | 画面の表示 | 見られる人 |
+|---|---|---|
+| private（既定） | 非公開 | 本人 |
+| public | 非登録会員にも公開 | だれでも |
+| members | 登録会員に公開 | ログインした会員 |
+| selected | 指定した会員に公開 | Shares に登録した会員 |
+
+## 5. AI
+
+| 項目 | 内容 |
+|---|---|
+| モード | 自動モード／ヘリウム（既定）。サーバーの許可リストもこの2つだけで、ほかの値は拒否 |
+| 自動モード | 60字以内の質問は `gemini-3.5-flash-lite`、それ以外は `gemini-helium` |
+| 思考レベル | 低（既定）→ LOW、標準 → MEDIUM、高 → HIGH |
+| APIキー | 1 → 2 → 3。利用上限・認証エラー・一時障害・時間切れで次へ |
+| 読み上げ | `gemini-3.8-flash-tts`。話し方の指定は本文と別の欄（style）で渡し、本文冒頭の指示文は前処理で除去 |
+
+## 6. 外部サービス
+
+| 用途 | 接続先 | キー |
+|---|---|---|
+| 住所 → 座標、座標 → 町名、地図 | 国土地理院 | 不要 |
+| 売買価格（XIT001）、地価（XPT002） | 不動産情報ライブラリ | REINFOLIB_API_KEY |
+| 家賃（統計表 0004021492、0004021479） | e-Stat | ESTAT_APP_ID |
+
+国土地理院の住所検索は、公開文書のある正式なAPIではないため、仕様が変わる可能性があります。変わったときは `geocode_` と `reverse_` を直します。
+
+## 7. Google Earth Studio
+
+Earth Studio には外部から操作するAPIがないため、対象地点とカメラ周回の目安を入れたKMLファイルを作り、読み込み手順を画面に表示します。映像の書き出しは手作業です。

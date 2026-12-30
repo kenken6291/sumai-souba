@@ -258,14 +258,29 @@
     });
   }
 
+  /** 内容の表示を、その場で編集欄に切り替える */
+  function editSwap(section, title, formEl, focusId) {
+    const panel = h('section', { class: 'panel' }, h('h2', {}, title), formEl, h('button', { class: 'link', type: 'button', onclick: () => { S.stopListening(); panel.replaceWith(section); } }, '編集をやめる'));
+    section.replaceWith(panel); panel.scrollIntoView({ block: 'start' });
+    const f = document.getElementById(focusId); if (f) f.focus({ preventScroll: true });
+  }
+
   function listingDetail(r) {
     const d = r.data, u = link(d.url);
     const rows = [['進み具合', d.status], [d.deal === 'rent' ? '家賃' : '価格', d.price], ['種類', (d.deal === 'rent' ? '賃貸' : '売買') + '・' + S.KIND[d.kind]], ['所在地', d.address], ['間取り', d.layout], ['広さ', d.size], ['最寄り駅', d.station], ['メモ', r.note && withLinks(r.note)]].filter((x) => x[1]);
-    return h('section', { class: 'panel' }, h('dl', { class: 'facts' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
-      h('div', { class: 'row' }, u && h('a', { class: 'btn', href: u, target: '_blank', rel: 'noopener noreferrer' }, '物件ページを開く'),
+    if (r.own) { // 進み具合だけは、編集を開かずにその場で変えられる
+      const st = h('select', { 'aria-label': '進み具合', onchange: async () => { const old = d.status; st.disabled = true; try { await call('updateRecord', { recordId: r.recordId, listing: { ...d, status: st.value } }); d.status = st.value; toast('進み具合を「' + st.value + '」にしました。'); } catch (e) { st.value = old; toast(e.message, true); } finally { st.disabled = false; } } }, STATUS.map((s) => h('option', { value: s, selected: s === d.status }, s)));
+      rows[0][1] = st;
+      if (!u) rows.splice(-1 * (r.note ? 1 : 0) || rows.length, 0, ['URL', '未入力（「編集する」から追加できます）']);
+    }
+    const edit = (focusId) => editSwap(section, '物件の情報を編集する', listingForm(d, r.note, '変更を保存する', (b, v, note) => busy(b, '保存中…', async () => { await call('updateRecord', { recordId: r.recordId, listing: v, note }); toast('保存しました。'); detailView(r.recordId); })), focusId);
+    const section = h('section', { class: 'panel' }, h('dl', { class: 'facts' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
+      r.own && h('div', { class: 'field' }, h('button', { class: 'btn', type: 'button', onclick: () => edit(u ? 'l-name' : 'l-url') }, '編集する')),
+      h('div', { class: 'row' }, u && h('a', { class: r.own ? 'btn-quiet' : 'btn', href: u, target: '_blank', rel: 'noopener noreferrer' }, '物件ページを開く'),
         d.address && h('a', { class: 'btn-quiet', href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(d.address), target: '_blank', rel: 'noopener' }, 'Googleマップで見る'),
         me && d.address && h('button', { class: 'btn-quiet', type: 'button', onclick: () => { draft = { input: d.address, kind: d.kind, area: '', floor: '', year: '' }; lastResult = null; clearUrl(); searchView(); } }, 'この場所の相場をしらべる')),
       u && h('p', { class: 'sub', style: { 'margin-top': '.8rem' } }, `リンク先：${new URL(u).hostname}　登録した人が入力した内容です。最新の状況はリンク先で確かめてください。`));
+    return section;
   }
 
   /* ---------- 記録 ---------- */
@@ -326,7 +341,9 @@
     if (r.hasPhoto) call('getPhoto', { recordId: r.recordId }).then((p) => box.replaceChildren(h('img', { class: 'photo', src: `data:${p.mime};base64,${p.data}`, alt: 'イベントの写真' }))).catch((e) => box.replaceChildren(h('p', { class: 'sub' }, e.message)));
     const when = d.date && new Date(d.date + 'T00:00:00').toLocaleDateString('ja-JP', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' });
     const rows = [['日時', [when, [d.startTime, d.endTime].filter(Boolean).join('〜')].filter(Boolean).join(' ')], ['場所', d.place], ['メモ', d.memo]].filter((x) => x[1]);
-    return h('section', { class: 'panel' }, box, h('dl', { class: 'facts' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])));
+    const section = h('section', { class: 'panel' }, box, h('dl', { class: 'facts' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
+      r.own && h('button', { class: 'btn', type: 'button', onclick: () => editSwap(section, 'イベントの内容を編集する', eventForm(d, '変更を保存する', (b, ev) => busy(b, '保存中…', async () => { await call('updateRecord', { recordId: r.recordId, event: ev }); toast('保存しました。'); detailView(r.recordId); })).el, 'ev-title') }, '編集する'));
+    return section;
   }
 
   /* 公開範囲と共有 */
@@ -365,9 +382,8 @@
   }
 
   function editPanel(r) {
-    const del = h('button', { class: 'btn-quiet danger', type: 'button', onclick: (e) => { if (confirm('この記録と、いっしょに保存したファイルを削除します。よろしいですか？')) busy(e.currentTarget, '削除中…', async () => { await call('deleteRecord', { recordId: r.recordId }); toast('削除しました。'); if (r.kind === 'listing') listingsView(); else recordsView('mine'); }); } }, r.kind === 'listing' ? 'この物件を削除' : 'この記録を削除');
-    if (r.kind === 'listing') return h('section', { class: 'panel noprint' }, h('details', {}, h('summary', {}, '内容を直す'), listingForm(r.data, r.note, '変更を保存する', (b, v, note) => busy(b, '保存中…', async () => { await call('updateRecord', { recordId: r.recordId, listing: v, note }); toast('保存しました。'); detailView(r.recordId); }))), del);
-    if (r.kind === 'event') return h('section', { class: 'panel noprint' }, h('details', {}, h('summary', {}, '内容を直す'), eventForm(r.data, '変更を保存する', (b, ev) => busy(b, '保存中…', async () => { await call('updateRecord', { recordId: r.recordId, event: ev }); toast('保存しました。'); detailView(r.recordId); })).el), del);
+    const del = h('button', { class: 'btn-quiet danger', type: 'button', onclick: (e) => { if (confirm('この記録と、いっしょに保存したファイルを削除します。よろしいですか？')) busy(e.currentTarget, '削除中…', async () => { await call('deleteRecord', { recordId: r.recordId }); toast('削除しました。'); if (r.kind === 'listing') listingsView(); else recordsView('mine'); }); } }, r.kind === 'listing' ? 'この物件を削除' : r.kind === 'event' ? 'このイベントを削除' : 'この記録を削除');
+    if (r.kind !== 'property') return h('p', { class: 'noprint' }, del);
     const t = h('input', { type: 'text', maxlength: '60', value: r.title, required: true }), n = h('textarea', { rows: '4', maxlength: '1000' }); n.value = r.note;
     return h('section', { class: 'panel noprint' }, h('h2', {}, '名前とメモ'), h('p', { class: 'sub' }, 'メモは、公開した相手にも表示されます。'), form((b) => { S.stopListening(); busy(b, '保存中…', async () => { await call('updateRecord', { recordId: r.recordId, title: t.value, note: n.value }); toast('保存しました。'); }); }, field('r-title', '名前', t, S.micButton(t)), field('r-note', 'メモ', n, S.micButton(n)), h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, '変更を保存する'), del)));
   }
@@ -399,7 +415,7 @@
         h('p', {}, 'ピンの位置がずれていたら、地図の正しい場所を押して「この地点で調べ直す」を選んでください。')),
       h('section', {}, h('h2', {}, '結果の見方'), h('ul', {}, li('推定価格は、国が公開している実際の取引から、条件の近いものを選んで計算しています。AIの予想ではありません。'), li('「参考度 低め」は、近い条件の取引が少ないという意味です。金額は大まかに見てください。'), li('ものさしの点は1件ずつの取引です。点を押すと、広さや築年が出ます。'), li('賃貸の数字は2023年の国の調査です。今の募集家賃とは差があります。'))),
       h('section', {}, h('h2', {}, '募集中の物件を見る'), h('ul', {}, li('結果の「募集中の物件」で、SUUMOやYahoo!不動産のボタンを押すと、その市区町村の賃貸・販売中の一覧が開きます。'), li('「賃貸を探す」「販売中を探す」を押すと、AIがGoogle検索で見つけた物件を画面に並べます。番号を押すと、もとのページが開きます。'), li('「この結果を記録する」を押すと、「記録」の「さがした物件」に残ります。見られるのは自分だけで、残るのは文章だけです。物件のページは、URLをメモに貼っておくと後から開けます。'), li('募集が終わっていることもあります。問い合わせや契約は、必ずリンク先の不動産会社に確かめてください。'))),
-      h('section', {}, h('h2', {}, '気になる物件を家族や友人と共有する'), h('ul', {}, li('物件ページを開いてURLをコピーし、「物件」の「自動で入力する」に貼ります。次にページの文章を全部コピーして貼り、「読み取って入力する」を押すと、価格や間取りが入ります。'), li('スマートフォンでは、画面を撮った画像（スクリーンショット）を選ぶのが簡単です。紙のチラシの写真も読み取れます。手で入力してもかまいません。'), li('登録した画面の「公開範囲と共有」で、見せたい人を選び、「LINEで送る」を押します。'), li('「指定した会員に公開」にすると、選んだ会員だけが、ログインして見られます。会員登録をしていない家族に見せるときは「非登録会員にも公開」にします。この場合、ほかの人にも見えます。'), li('「進み具合」を変えておくと、相手にも今の状況が伝わります。'))),
+      h('section', {}, h('h2', {}, '気になる物件を家族や友人と共有する'), h('ul', {}, li('物件ページを開いてURLをコピーし、「物件」の「自動で入力する」に貼ります。次にページの文章を全部コピーして貼り、「読み取って入力する」を押すと、価格や間取りが入ります。'), li('スマートフォンでは、画面を撮った画像（スクリーンショット）を選ぶのが簡単です。紙のチラシの写真も読み取れます。手で入力してもかまいません。'), li('登録した画面の「公開範囲と共有」で、見せたい人を選び、「LINEで送る」を押します。'), li('「指定した会員に公開」にすると、選んだ会員だけが、ログインして見られます。会員登録をしていない家族に見せるときは「非登録会員にも公開」にします。この場合、ほかの人にも見えます。'), li('登録した内容は、物件を開いて「編集する」を押すと直せます。URLもあとから追加できます。'), li('「進み具合」を変えておくと、相手にも今の状況が伝わります。'))),
       h('section', {}, h('h2', {}, 'Excel・スプレッドシートとやり取りする'), h('ul', {}, li('「物件」の「まとめて書き出す・取り込む」を開きます。URLもいっしょに書き出せます。'), li('たくさん登録するときは、先に「Excelに書き出す」で表を作り、物件名とURLなどを書き足してから「Excel・CSVを選ぶ」で取り込みます。'), li('スプレッドシートでは「スプレッドシート用にコピー」を押してA1に貼り付けます。戻すときは、見出しごとコピーして貼り付けます。'), li('管理番号のある行は書き換え、ない行は新しい登録になります。取り込みで物件が消えることはありません。'), li('AIが探した結果の文章は、Googleの決まりでまとめて書き出せません。書き出せるのは、自分で登録した物件と、自分で書いたメモです。'))),
       h('section', {}, h('h2', {}, '音声入力のコツ'), h('ul', {}, li('「声で入力」を押して話し、終わったら「止める」を押します。途中で考えて黙っても、止めるまで聞き続けます。'), li('初めて使うときは、マイクの使用を許可してください。'), li('住所は「東京都、千代田区、丸の内、一の九の一」のように区切って話すと、聞き取りやすくなります。'), li('ChromeかSafariで使えます。音声はブラウザの提供元で文字に変換されます。'))),
       h('section', {}, h('h2', {}, '写真からイベントを登録する'), h('ul', {}, li('チラシや掲示を、文字がはっきり写るように撮ります。'), li('「AIで読み取る」を押すと、日時・場所・メモが入ります。色の付いた欄は特に確かめてください。'), li('写真はGoogleのGeminiに送って読み取ります。人の顔や個人情報が写り込まないようにしてください。'))),

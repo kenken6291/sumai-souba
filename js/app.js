@@ -15,7 +15,7 @@
 
   function show(...nodes) {
     S.stopListening(); S.stopSpeaking(); viewNo++;
-    $main.replaceChildren(...nodes.flat().filter(Boolean)); window.scrollTo(0, 0); $main.focus({ preventScroll: true });
+    $main.replaceChildren(...nodes.flat(9).filter(Boolean)); window.scrollTo(0, 0); $main.focus({ preventScroll: true });
     return viewNo;
   }
   const loading = (t) => show(h('p', { role: 'status' }, t || '読み込んでいます…'));
@@ -186,16 +186,35 @@
   }
 
   /* ---------- 記録 ---------- */
-  const SCOPES = [['mine', '自分の記録'], ['shared', '自分あて'], ['members', '会員に公開'], ['public', '全体に公開'], ['files', 'Driveのファイル']];
+  const SCOPES = [['mine', '自分の記録'], ['shared', '自分あて'], ['members', '会員に公開'], ['public', '全体に公開'], ['finds', 'さがした物件'], ['files', 'Driveのファイル']];
   function recordsView(scope) {
     header(me ? 'records' : 'public');
     const pickScope = me && S.segment('表示する記録', SCOPES, scope, (v) => recordsView(v));
     const head = [h('h1', {}, me ? '記録' : '公開中の記録'), pickScope];
+    if (scope === 'finds') { load(() => call('listFinds'), (list) => show(head, findsList(list))); return; }
     if (scope === 'files') { load(() => call('listFiles'), (list) => show(head, filesList(list))); return; }
     const empty = { mine: 'まだ記録がありません。「しらべる」か「イベント」から保存できます。', shared: 'あなたを指定して公開された記録は、まだありません。', members: '会員に公開された記録は、まだありません。', public: '全体に公開された記録は、まだありません。' }[scope];
     load(() => call('listRecords', { scope }), (list) => show(head, list.length ? h('ul', { class: 'list' }, list.map((r) => h('li', {}, h('button', { class: 'item', type: 'button', onclick: () => detailView(r.recordId) },
       h('span', {}, h('b', {}, r.title), h('span', { class: 'sub' }, (r.kind === 'event' ? 'イベント　' : '相場　') + r.summary + (scope === 'mine' ? '' : `　${r.owner}さん`))),
       r.visibility && h('span', { class: 'tag' + (r.visibility === 'private' ? '' : ' open') }, VIS[r.visibility]))))) : h('div', { class: 'empty' }, empty)));
+  }
+
+  /** メモの中のURLを押せるようにする */
+  const withLinks = (t) => t.split(/(https?:\/\/[^\s、。「」<>"]+)/).map((x, i) => (i % 2 ? h('a', { href: x, target: '_blank', rel: 'noopener' }, x) : x));
+
+  function findsList(list) {
+    if (!list.length) return h('div', { class: 'empty' }, '「しらべる」の結果で「賃貸を探す」か「販売中を探す」を押し、「この結果を記録する」を選ぶと、ここに並びます。');
+    return [h('p', { class: 'sub' }, 'あなただけが見られます。Google検索の決まりにより、共有はできず、2年たつと自動で消えます。金額や募集の状況は、記録した日のものです。'), list.map((f) => {
+      const memo = h('div'), drawMemo = () => memo.replaceChildren(...(f.note ? [h('p', { class: 'find-note' }, h('b', {}, 'メモ　'), withLinks(f.note))] : []));
+      drawMemo();
+      const note = h('textarea', { rows: '3', maxlength: '1000', placeholder: '例：1件目を内見したい。物件ページのURL' }); note.value = f.note;
+      const links = S.listingLinks(f.code).filter((x) => (f.deal === 'rent' ? x.kind === 'rent' : x.kind === f.kind));
+      return h('section', { class: 'panel' }, h('h2', {}, f.area + 'の' + (f.deal === 'rent' ? '賃貸' : '販売中の' + S.KIND[f.kind])), h('p', { class: 'sub' }, fmt.date(f.createdAt) + 'に記録'), h('p', { class: 'talk' }, f.text), memo,
+        h('details', {}, h('summary', {}, f.note ? 'メモを直す' : 'メモを書く'), form((b) => { S.stopListening(); busy(b, '保存中…', async () => { await call('updateFind', { findId: f.findId, note: note.value }); f.note = note.value.trim(); drawMemo(); toast('メモを保存しました。'); }); }, field('fn-' + f.findId, 'メモ', note, S.micButton(note)), h('button', { class: 'btn-quiet', type: 'submit' }, 'メモを保存する'))),
+        h('p', {}, `${f.city}の今の募集を見る`), h('div', { class: 'row field' }, links.map((x) => x.sites.map(([n, u]) => h('a', { class: 'btn-quiet', href: u, target: '_blank', rel: 'noopener' }, links.length > 1 ? `${x.label}（${n}）` : n))),
+          h('button', { class: 'btn-quiet', type: 'button', onclick: () => { draft = { input: f.area, kind: f.kind, area: '', floor: '', year: '' }; lastResult = null; searchView(); } }, 'この町をもう一度しらべる'),
+          h('button', { class: 'btn-quiet danger', type: 'button', onclick: (e) => { if (confirm('この記録を削除しますか？')) busy(e.currentTarget, '削除中…', async () => { await call('deleteFind', { findId: f.findId }); toast('削除しました。'); recordsView('finds'); }); } }, '削除')));
+    })];
   }
 
   function filesList(list) {
@@ -279,7 +298,7 @@
         if (a.input.value !== b2.input.value) throw new S.ApiError('INPUT', '新しいパスワードが2つで違います。');
         me = await call('changePassword', { currentPassword: cur.input.value, newPassword: a.input.value }); [cur, a, b2].forEach((x) => { x.input.value = ''; }); toast('パスワードを変更しました。ほかの端末はログアウトしました。');
       }), cur.el, a.el, b2.el, h('button', { class: 'btn', type: 'submit' }, 'パスワードを変更する'))),
-      h('section', { class: 'panel' }, h('button', { class: 'btn-quiet', type: 'button', onclick: logout }, 'ログアウト'), h('details', {}, h('summary', {}, '退会する'), h('p', {}, '記録・写真・Driveに保存したファイルもすべて削除します。元に戻せません。'), form((b) => { if (confirm('退会して、すべての記録を削除しますか？')) busy(b, '処理中…', async () => { await call('deleteAccount', { password: dp.input.value }); token.clear(); toast('退会しました。'); loginView(); }); }, dp.el, h('button', { class: 'btn-quiet danger', type: 'submit' }, '退会する')))),
+      h('section', { class: 'panel' }, h('button', { class: 'btn-quiet', type: 'button', onclick: logout }, 'ログアウト'), h('details', {}, h('summary', {}, '退会する'), h('p', {}, '記録・さがした物件・写真・Driveに保存したファイルもすべて削除します。元に戻せません。'), form((b) => { if (confirm('退会して、すべての記録を削除しますか？')) busy(b, '処理中…', async () => { await call('deleteAccount', { password: dp.input.value }); token.clear(); toast('退会しました。'); loginView(); }); }, dp.el, h('button', { class: 'btn-quiet danger', type: 'submit' }, '退会する')))),
       h('p', { class: 'sub' }, 'バージョン ' + S.version));
   }
 
@@ -292,7 +311,7 @@
         li(h('b', {}, '住所'), '：東京都千代田区丸の内1-9-1（都道府県から番地まで入れると正確です）'), li(h('b', {}, '緯度と経度'), '：35.681236, 139.767125（パソコンのGoogleマップで地点を右クリックし、数字を押すとコピーできます。スマートフォンでは地点を長押しします）'), li(h('b', {}, '共有リンク'), '：https://maps.app.goo.gl/… （Googleマップの「共有」からコピーします。文章ごと貼っても大丈夫です）')),
         h('p', {}, 'ピンの位置がずれていたら、地図の正しい場所を押して「この地点で調べ直す」を選んでください。')),
       h('section', {}, h('h2', {}, '結果の見方'), h('ul', {}, li('推定価格は、国が公開している実際の取引から、条件の近いものを選んで計算しています。AIの予想ではありません。'), li('「参考度 低め」は、近い条件の取引が少ないという意味です。金額は大まかに見てください。'), li('ものさしの点は1件ずつの取引です。点を押すと、広さや築年が出ます。'), li('賃貸の数字は2023年の国の調査です。今の募集家賃とは差があります。'))),
-      h('section', {}, h('h2', {}, '募集中の物件を見る'), h('ul', {}, li('結果の「募集中の物件」で、SUUMOやYahoo!不動産のボタンを押すと、その市区町村の賃貸・販売中の一覧が開きます。'), li('「賃貸を探す」「販売中を探す」を押すと、AIがGoogle検索で見つけた物件を画面に並べます。番号を押すと、もとのページが開きます。'), li('募集が終わっていることもあります。問い合わせや契約は、必ずリンク先の不動産会社に確かめてください。'))),
+      h('section', {}, h('h2', {}, '募集中の物件を見る'), h('ul', {}, li('結果の「募集中の物件」で、SUUMOやYahoo!不動産のボタンを押すと、その市区町村の賃貸・販売中の一覧が開きます。'), li('「賃貸を探す」「販売中を探す」を押すと、AIがGoogle検索で見つけた物件を画面に並べます。番号を押すと、もとのページが開きます。'), li('「この結果を記録する」を押すと、「記録」の「さがした物件」に残ります。見られるのは自分だけで、残るのは文章だけです。物件のページは、URLをメモに貼っておくと後から開けます。'), li('募集が終わっていることもあります。問い合わせや契約は、必ずリンク先の不動産会社に確かめてください。'))),
       h('section', {}, h('h2', {}, '音声入力のコツ'), h('ul', {}, li('「声で入力」を押して話し、終わったら「止める」を押します。途中で考えて黙っても、止めるまで聞き続けます。'), li('初めて使うときは、マイクの使用を許可してください。'), li('住所は「東京都、千代田区、丸の内、一の九の一」のように区切って話すと、聞き取りやすくなります。'), li('ChromeかSafariで使えます。音声はブラウザの提供元で文字に変換されます。'))),
       h('section', {}, h('h2', {}, '写真からイベントを登録する'), h('ul', {}, li('チラシや掲示を、文字がはっきり写るように撮ります。'), li('「AIで読み取る」を押すと、日時・場所・メモが入ります。色の付いた欄は特に確かめてください。'), li('写真はGoogleのGeminiに送って読み取ります。人の顔や個人情報が写り込まないようにしてください。'))),
       h('section', {}, h('h2', {}, '公開範囲の決め方'), h('ul', {}, li(h('b', {}, '非公開'), '：自分だけ。新しい記録は必ずここから始まります。'), li(h('b', {}, '指定した会員に公開'), '：家族や友人などを一覧から選びます。名前の横のボタンを押すたびに、公開と非公開が切り替わります。'), li(h('b', {}, '登録会員に公開'), '：ログインした会員が見られます。'), li(h('b', {}, '非登録会員にも公開'), '：リンクを開いた人はだれでも見られます。')),

@@ -129,5 +129,6 @@ details { margin-bottom: .8rem; } summary { cursor: pointer; font-weight: 700; p
 .finds { display: grid; grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr)); gap: 0 2.5rem; margin-bottom: 1.2rem; }
 .find-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .3rem 1rem; padding: .45rem 0; border-bottom: 1px solid var(--line); } .find-row b { font-size: .95rem; }
 .cite { display: inline-block; min-width: 1.5em; text-align: center; font-size: .75rem; font-weight: 700; line-height: 1.5; margin: 0 .15rem; border: 1px solid var(--plate); border-radius: 3px; text-decoration: none; }
-.sources { font-size: .88rem; padding-left: 1.6rem; } .suggest { border: 0; width: 100%; height: 64px; }
+.sources { font-size: .88rem; padding-left: 1.6rem; } .suggest { border: 0; width: 100%; height: 88px; }
+.find-note { white-space: pre-wrap; background: var(--tint); padding: .6rem .9rem; border-radius: 4px; }
 @media (max-width: 760px) { .finds { grid-template-columns: minmax(0, 1fr); gap: 1.2rem; } }

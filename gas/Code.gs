@@ -16,7 +16,7 @@
  * 最初に setup を1回実行してください。
  */
 
-const SERVER_VERSION = '1.1.0';
+const SERVER_VERSION = '1.2.0';
 const CONSENT_VERSION = '2026-12-30';
 const CONSENT_KEYS = ['notice', 'disclaimer', 'responsibility', 'dispute'];
 
@@ -52,6 +52,7 @@ const SHEETS = {
   Shares: ['record_id', 'user_id', 'created_at'],
   Files: ['file_id', 'owner_id', 'record_id', 'drive_id', 'name', 'mime', 'size', 'created_at'],
   Usage: ['day', 'user_id', 'count'],
+  Finds: ['find_id', 'owner_id', 'area', 'city', 'code', 'deal', 'kind', 'text', 'note', 'created_at'],
   Logs: ['at', 'log_id', 'action', 'message']
 };
 
@@ -79,6 +80,10 @@ const ACTIONS = {
   search: { login: 'user', fn: search_ },
   explain: { login: 'user', fn: explain_ },
   findListings: { login: 'user', fn: findListings_ },
+  saveFind: { login: 'user', fn: saveFind_ },
+  listFinds: { login: 'user', fn: listFinds_ },
+  updateFind: { login: 'user', fn: updateFind_ },
+  deleteFind: { login: 'user', fn: deleteFind_ },
   tts: { login: 'user', fn: tts_ },
   extractEvent: { login: 'user', fn: extractEvent_ },
   saveProperty: { login: 'user', fn: saveProperty_ },
@@ -158,8 +163,19 @@ function ss_() {
 }
 
 function sheet_(name) {
-  const s = ss_().getSheetByName(name);
-  if (!s) throw err_('CONFIG', 'サーバーの初期設定（setup の実行）が済んでいません。');
+  const ss = ss_();
+  let s = ss.getSheetByName(name);
+  if (s) return s;
+  if (!ss.getSheetByName('Users')) throw err_('CONFIG', 'サーバーの初期設定（setup の実行）が済んでいません。');
+  // 更新で増えたシートは自動で作る（setup をやり直さなくてよいように）
+  try {
+    s = ss.insertSheet(name);
+    s.getRange(1, 1, 1, SHEETS[name].length).setValues([SHEETS[name]]);
+    s.setFrozenRows(1);
+  } catch (ex) { // 同時に開いた別の人が先に作った場合
+    s = ss.getSheetByName(name);
+    if (!s) throw ex;
+  }
   return s;
 }
 
@@ -461,6 +477,7 @@ function deleteAccount_(p, user) {
     removeRows_('Shares', function (s) { return s.user_id === user.user_id || ids.indexOf(s.record_id) >= 0; });
     removeRows_('Sessions', function (s) { return s.user_id === user.user_id; });
     removeRows_('Usage', function (s) { return s.user_id === user.user_id; });
+    removeRows_('Finds', function (s) { return s.owner_id === user.user_id; });
     const f = removeRows_('Files', function (x) { return x.owner_id === user.user_id; });
     removeRows_('Users', function (u) { return u.user_id === user.user_id; });
     return f;
@@ -1163,7 +1180,7 @@ function explain_(p, user) {
 
 /**
  * 募集中の物件を、GeminiのGoogle検索で探す。
- * 検索結果の利用条件に従い、答えは書き換えず、検索候補と一緒に、探した本人にだけ表示する（保存・キャッシュ・読み上げはしない）
+ * 検索結果の利用条件に従い、答えは書き換えず、検索候補と一緒に、探した本人にだけ表示する（キャッシュ・読み上げはしない）
  */
 function findListings_(p, user) {
   const opt = checkMode_(p);
@@ -1199,6 +1216,52 @@ function findListings_(p, user) {
     supports: (g.groundingSupports || []).map(function (s) { return { end: Number((s.segment && s.segment.endIndex) || 0), src: s.groundingChunkIndices || [] }; }),
     suggestions: String((g.searchEntryPoint && g.searchEntryPoint.renderedContent) || '')
   };
+}
+
+/* ---- 探した物件の記録 ----
+ * Google検索を使った答えは、文章だけを、本人が見返すためにだけ、2年まで保存できる決まり。
+ * そのため公開範囲や共有の対象にせず、リンクと検索候補は保存しない */
+const FIND_KEEP_DAYS = 729;
+
+function findLimit_() { return new Date(Date.now() - FIND_KEEP_DAYS * 86400000).toISOString(); }
+
+function saveFind_(p, user) {
+  const deal = String(p.deal || ''), text = cleanText_(p.text, 6000);
+  if (deal !== 'rent' && deal !== 'buy') throw err_('INPUT', '「賃貸」か「販売中」を選んでください。');
+  if (!text) throw err_('INPUT', '記録する内容がありません。');
+  const r = sourceOf_(p, user).result;
+  return locked_(function () {
+    const old = findLimit_();
+    removeRows_('Finds', function (f) { return f.created_at < old; });
+    const mine = rows_('Finds').filter(function (f) { return f.owner_id === user.user_id; });
+    const same = mine.filter(function (f) { return f.text === text && f.area === r.place.area; })[0];
+    if (same) return { findId: same.find_id }; // 同じ結果を二重に残さない
+    if (mine.length >= 200) throw err_('LIMIT', '記録できるのは200件までです。不要な記録を削除してください。');
+    const id = Utilities.getUuid();
+    insert_('Finds', { find_id: id, owner_id: user.user_id, area: r.place.area, city: r.place.city, code: r.place.code, deal: deal, kind: r.spec.kind, text: text, created_at: now_() });
+    return { findId: id };
+  });
+}
+
+function listFinds_(p, user) {
+  const old = findLimit_();
+  return rows_('Finds').filter(function (f) { return f.owner_id === user.user_id && f.created_at >= old; })
+    .sort(function (a, b) { return a.created_at < b.created_at ? 1 : -1; })
+    .map(function (f) { return { findId: f.find_id, area: f.area, city: f.city, code: f.code, deal: f.deal, kind: f.kind, text: f.text, note: f.note, createdAt: f.created_at }; });
+}
+
+function ownFind_(id, user) {
+  const f = rows_('Finds').filter(function (x) { return x.find_id === String(id || '') && x.owner_id === user.user_id; })[0];
+  if (!f) throw err_('NOT_FOUND', '記録が見つかりません。');
+  return f;
+}
+
+function updateFind_(p, user) {
+  return locked_(function () { update_('Finds', ownFind_(p.findId, user)._row, { note: cleanText_(p.note, 1000) }); return {}; });
+}
+
+function deleteFind_(p, user) {
+  return locked_(function () { const id = ownFind_(p.findId, user).find_id; removeRows_('Finds', function (f) { return f.find_id === id; }); return {}; });
 }
 
 function plain_(s) {

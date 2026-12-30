@@ -217,8 +217,28 @@ test('募集サイトのURL：47都道府県すべてで地方番号が合う', 
   w.Souba.h = el; vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../frontend/js/result.js'), 'utf8'), { window: w, document: {} });
   const yahoo = { '01': [1], '02': [2, 3, 4, 5, 6, 7], '03': [8, 9, 10, 11, 12, 13, 14, 19], '04': [15, 16, 17, 18, 20], '05': [21, 22, 23, 24], '06': [25, 26, 27, 28, 29, 30], '07': [31, 32, 33, 34, 35], '08': [36, 37, 38, 39], '09': [40, 41, 42, 43, 44, 45, 46, 47] };
   let n = 0;
-  for (const [reg, prefs] of Object.entries(yahoo)) for (const p of prefs) { const c = String(p).padStart(2, '0') + '201'; assert.equal(w.Souba._listingLinks(c)[0].sites[1][1], `https://realestate.yahoo.co.jp/rent/search/${reg}/${c.slice(0, 2)}/${c}/`); n++; }
+  for (const [reg, prefs] of Object.entries(yahoo)) for (const p of prefs) { const c = String(p).padStart(2, '0') + '201'; assert.equal(w.Souba.listingLinks(c)[0].sites[1][1], `https://realestate.yahoo.co.jp/rent/search/${reg}/${c.slice(0, 2)}/${c}/`); n++; }
   assert.equal(n, 47);
-  for (const [c, ar] of [['13101', '030'], ['27128', '060'], ['20201', '040'], ['19201', '040'], ['34101', '080'], ['37201', '070']]) assert.equal(w.Souba._listingLinks(c)[0].sites[0][1], `https://suumo.jp/jj/chintai/ichiran/FR301FC001/?ar=${ar}&bs=040&ta=${c.slice(0, 2)}&sc=${c}`);
-  assert.equal(w.Souba._listingLinks('x').length, 0);
+  for (const [c, ar] of [['13101', '030'], ['27128', '060'], ['20201', '040'], ['19201', '040'], ['34101', '080'], ['37201', '070']]) assert.equal(w.Souba.listingLinks(c)[0].sites[0][1], `https://suumo.jp/jj/chintai/ichiran/FR301FC001/?ar=${ar}&bs=040&ta=${c.slice(0, 2)}&sc=${c}`);
+  assert.equal(w.Souba.listingLinks('x').length, 0);
+});
+
+test('さがした物件の記録：本人だけ。リンクは残さず、2年で消え、退会で消える', () => {
+  const gas = setup(), a = member(gas, 'a@example.com', 'a'), b = member(gas, 'b@example.com', 'b');
+  delete gas.sheets.Finds; // 前の版から更新した直後（シートがまだ無い）
+  assert.equal(ok(gas.call('listFinds', {}, a)).length, 0);
+  const id = ok(gas.call('search', { input: '35.68, 139.76' }, a)).resultId;
+  const d = ok(gas.call('findListings', { resultId: id, deal: 'buy' }, a));
+  const f = ok(gas.call('saveFind', { resultId: id, deal: 'buy', text: d.text }, a)).findId;
+  assert.equal(ok(gas.call('saveFind', { resultId: id, deal: 'buy', text: d.text }, a)).findId, f);
+  ok(gas.call('updateFind', { findId: f, note: '=内見したい https://example.com/1' }, a));
+  const list = ok(gas.call('listFinds', {}, a)); assert.equal(list.length, 1); assert.equal(list[0].text, d.text); assert.equal(list[0].note, '=内見したい https://example.com/1');
+  assert.ok(!JSON.stringify(gas.sheets.Finds.d).includes('example.com/a'));
+  assert.equal(ok(gas.call('listFinds', {}, b)).length, 0);
+  ng(gas.call('updateFind', { findId: f, note: 'x' }, b), 'NOT_FOUND'); ng(gas.call('deleteFind', { findId: f }, b), 'NOT_FOUND'); ng(gas.call('listFinds', {}), 'AUTH');
+  ng(gas.call('getRecord', { recordId: f }, a), 'NOT_FOUND');
+  gas.sheets.Finds.d[1][9] = new Date(Date.now() - 731 * 86400000).toISOString(); assert.equal(ok(gas.call('listFinds', {}, a)).length, 0);
+  const g = ok(gas.call('saveFind', { resultId: id, deal: 'rent', text: 'x' }, a)).findId; assert.equal(gas.sheets.Finds.d.length, 2);
+  ok(gas.call('deleteFind', { findId: g }, a)); ok(gas.call('saveFind', { resultId: id, deal: 'rent', text: 'y' }, a));
+  ok(gas.call('deleteAccount', { password: 'newpass123' }, a)); assert.equal(gas.sheets.Finds.d.length, 1);
 });

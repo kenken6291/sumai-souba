@@ -44,6 +44,7 @@ sumai-souba/
 | Shares | record_id, user_id, created_at | 指定した会員 |
 | Files | file_id, owner_id, record_id, drive_id, name, mime, size, created_at | Drive上のファイル |
 | Usage | day, user_id, count | AIの1日の利用回数 |
+| Finds | find_id, owner_id, area, city, code, deal, kind, text, note, created_at | さがした物件の記録。本人だけが見られ、2年で消える |
 | Logs | at, log_id, action, message | 想定外のエラー。APIキーは伏せ字 |
 
 ## 4. 公開範囲
@@ -80,7 +81,8 @@ sumai-souba/
 SUUMOなどの大手サイトには、個人が使える物件データの公開APIがありません。画面から自動で抜き出すことは規約に触れるため行わず、次の2つで表示します。
 
 - **各サイトの一覧を開く**：市区町村コードから、SUUMOとYahoo!不動産の一覧URLを組み立てます（`result.js` の `listingLinks`）。サイト側がURLの形を変えたら、ここを直します。
-- **AIに探してもらう**：Geminiの Google検索機能（`findListings_`）。利用条件に従い、答えを書き換えず、検索候補と一緒に、探した本人にだけ表示します。保存・共有・読み上げはしません。出典のない答えは表示しません。
+- **AIに探してもらう**：Geminiの Google検索機能（`findListings_`）。利用条件に従い、答えを書き換えず、検索候補と一緒に、探した本人にだけ表示します。出典のない答えは表示しません。
+- **探した結果の記録**：利用条件で認められている範囲に合わせ、文章だけを、本人が見返すために、2年まで保存します（Finds シート）。リンクと検索候補は保存せず、共有・読み上げもしません。
 
 `gemini-helium` のGoogle検索は、有料枠のAPIキーが必要な場合があります。使えないときは一覧ボタンを案内します。
 

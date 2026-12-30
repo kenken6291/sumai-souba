@@ -16,7 +16,7 @@
  * 最初に setup を1回実行してください。
  */
 
-const SERVER_VERSION = '1.3.0';
+const SERVER_VERSION = '1.4.0';
 const CONSENT_VERSION = '2026-12-30';
 const CONSENT_KEYS = ['notice', 'disclaimer', 'responsibility', 'dispute'];
 
@@ -89,6 +89,9 @@ const ACTIONS = {
   saveProperty: { login: 'user', fn: saveProperty_ },
   saveEvent: { login: 'user', fn: saveEvent_ },
   saveListing: { login: 'user', fn: saveListing_ },
+  exportListings: { login: 'user', fn: exportListings_ },
+  importListings: { login: 'user', fn: importListings_ },
+  readSheet: { login: 'user', fn: readSheet_ },
   updateRecord: { login: 'user', fn: updateRecord_ },
   deleteRecord: { login: 'user', fn: deleteRecord_ },
   listMembers: { login: 'user', fn: listMembers_ },
@@ -1426,6 +1429,73 @@ function saveListing_(p, user) {
     insert_('Records', { record_id: id, owner_id: user.user_id, kind: 'listing', title: v.name, note: cleanText_(p.note, 1000), visibility: 'private', show_detail: '', data_json: JSON.stringify(v), created_at: now_(), updated_at: now_() });
   });
   return { recordId: id };
+}
+
+/** 自分の「気になる物件」をすべて返す（Excel・スプレッドシートへの書き出し用） */
+function exportListings_(p, user) {
+  return rows_('Records').filter(function (r) { return r.owner_id === user.user_id && r.kind === 'listing'; })
+    .sort(function (a, b) { return a.created_at < b.created_at ? -1 : 1; })
+    .map(function (r) { return { recordId: r.record_id, data: JSON.parse(r.data_json), note: r.note, visibility: r.visibility }; });
+}
+
+/** まとめて登録・書き換え。1行でも誤りがあれば、何も変えずに止める。公開範囲の変更と削除はしない */
+function importListings_(p, user) {
+  const items = Array.isArray(p.items) ? p.items : [];
+  if (!items.length || items.length > 300) throw err_('INPUT', '一度に取り込めるのは1〜300件です。');
+  throttle_('import:' + user.user_id, 20, 600);
+  const ready = items.map(function (x) {
+    x = x || {};
+    try { return { id: String(x.recordId || ''), v: cleanListing_(x.listing || {}), note: cleanText_(x.note, 1000) }; } catch (ex) {
+      if (!ex.appCode) throw ex;
+      throw err_('INPUT', (Number(x.line) ? Number(x.line) + '行目：' : '') + ex.message);
+    }
+  });
+  return locked_(function () {
+    const sh = sheet_('Records'), all = rows_('Records'), mine = {}, used = {}, head = SHEETS.Records;
+    all.forEach(function (r) { if (r.owner_id === user.user_id) mine[r.record_id] = r; });
+    const fresh = ready.filter(function (x) { return !x.id; });
+    ready.forEach(function (x) {
+      if (!x.id) return;
+      if (!Object.prototype.hasOwnProperty.call(mine, x.id) || mine[x.id].kind !== 'listing') throw err_('NOT_FOUND', '管理番号の合わない物件があります。書き出し直した表でお試しください。');
+      if (used[x.id]) throw err_('INPUT', '同じ管理番号の行が2つあります。');
+      used[x.id] = 1;
+    });
+    if (Object.keys(mine).length + fresh.length > 300) throw err_('LIMIT', '保存できる記録は、相場やイベントも合わせて300件までです。あと' + Math.max(0, 300 - Object.keys(mine).length) + '件登録できます。');
+    const now = now_(), line = function (o) { return head.map(function (h) { return cell_(o[h]); }); };
+    ready.forEach(function (x) {
+      if (!x.id) return;
+      const o = mine[x.id];
+      o.title = x.v.name; o.note = x.note; o.data_json = JSON.stringify(x.v); o.updated_at = now;
+      sh.getRange(o._row, 1, 1, head.length).setValues([line(o)]);
+    });
+    if (fresh.length) {
+      const at = all.length + 2, lack = at + fresh.length - 1 - sh.getMaxRows();
+      if (lack > 0) sh.insertRowsAfter(sh.getMaxRows(), lack);
+      sh.getRange(at, 1, fresh.length, head.length).setValues(fresh.map(function (x) {
+        return line({ record_id: Utilities.getUuid(), owner_id: user.user_id, kind: 'listing', title: x.v.name, note: x.note, visibility: 'private', show_detail: '', data_json: JSON.stringify(x.v), photo_id: '', created_at: now, updated_at: now });
+      }));
+    }
+    return { created: fresh.length, updated: ready.length - fresh.length };
+  });
+}
+
+/**
+ * リンクで公開されたスプレッドシートを読む。
+ * SpreadsheetApp で開くと、このGASの所有者だけが見られる表まで会員に読めてしまうため、
+ * 必ずログインなしの通信で取りに行く（公開されていない表は読めない）
+ */
+function readSheet_(p, user) {
+  const url = String(p.url || '').trim();
+  const pub = url.match(/^https:\/\/docs\.google\.com\/spreadsheets\/d\/e\/([\w-]{20,200})\//), m = url.match(/^https:\/\/docs\.google\.com\/spreadsheets\/(?:u\/\d+\/)?d\/([\w-]{20,200})(?=[\/?#]|$)/);
+  if (!pub && !m) throw err_('INPUT', 'GoogleスプレッドシートのURLを貼ってください。');
+  throttle_('sheet:' + user.user_id, 20, 600);
+  const g = url.match(/[?&#]gid=(\d{1,15})/), gid = g ? '&gid=' + g[1] : '';
+  const res = UrlFetchApp.fetch(pub ? 'https://docs.google.com/spreadsheets/d/e/' + pub[1] + '/pub?output=csv' + gid : 'https://docs.google.com/spreadsheets/d/' + m[1] + '/export?format=csv' + gid, { muteHttpExceptions: true });
+  const h = res.getHeaders(), type = String(h['Content-Type'] || h['content-type'] || '');
+  if (res.getResponseCode() !== 200 || !/text\/csv/i.test(type)) throw err_('INPUT', 'この表は読めませんでした。共有設定を「リンクを知っている全員」にするか、表をコピーして貼り付けてください。');
+  const csv = bodyText_(res);
+  if (csv.length > 1500000) throw err_('INPUT', '表が大きすぎます。物件の行だけの表にしてお試しください。');
+  return { csv: csv };
 }
 
 function updateRecord_(p, user) {

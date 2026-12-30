@@ -123,7 +123,7 @@
       out.replaceChildren(h('h3', {}, label), groundedText(d), h('ol', { class: 'sources' }, d.sources.map((s, i) => s && h('li', { value: i + 1 }, h('a', { href: s.url, target: '_blank', rel: 'noopener' }, s.title)))), sug || '',
         h('p', { class: 'sub' }, 'AIがGoogle検索で見つけた内容です。募集が終わっていたり、金額が変わっていたりすることがあるので、必ずリンク先で確かめてください。'),
         h('button', { class: 'btn', type: 'button', onclick: (ev) => { const b = ev.currentTarget; busy(b, '記録中…', async () => { await call('saveFind', { ...ids(), deal, text: d.text }); b.replaceWith(h('p', { role: 'status' }, h('b', {}, '記録しました。'), '「記録」の「さがした物件」で見返せます。')); }); } }, 'この結果を記録する'),
-        h('p', { class: 'sub' }, '残るのは文章だけで、リンクは残りません。気になる物件は、先にリンク先を開いておき、そのURLを記録のメモに貼ってください。'));
+        h('p', { class: 'sub' }, '残るのは文章だけで、リンクは残りません。リンクも残したい物件は、リンク先のURLを「気になる物件」に登録してください。いくつもあるときは、「物件」からExcelでまとめて登録できます。'));
     }) }, label);
     return h('section', { class: 'panel block noprint' }, h('h2', {}, '募集中の物件'), h('p', {}, `${r.place.pref}${r.place.city}で募集中の物件を、各サイトで開きます。`),
       h('div', { class: 'finds' }, h('div', {}, h('h3', {}, '借りる'), all.filter((x) => x.kind === 'rent').map(line)), h('div', {}, h('h3', {}, '買う'), buy.map(line))),

@@ -258,3 +258,41 @@ test('気になる物件：登録・編集・公開範囲・URLの検査', () =>
   ok(gas.call('saveEvent', { event: { title: '見学会' } }, a)); assert.equal(ok(gas.call('listRecords', { scope: 'mine', kind: 'listing' }, a)).length, 1); assert.equal(ok(gas.call('listRecords', { scope: 'mine' }, a)).length, 2);
   assert.match(ok(gas.call('listRecords', { scope: 'shared' }, b))[0].summary, /内見予定 売買 5,880万円/);
 });
+
+test('まとめて取り込み：新規と書き換え。誤りがあれば何も変えない。他人の物件は触れない', () => {
+  const gas = setup(), a = member(gas, 'a@example.com', 'a'), b = member(gas, 'b@example.com', 'b');
+  const L = (name, x) => ({ listing: { name, deal: 'buy', kind: 'house', ...x }, note: '' });
+  assert.equal(ok(gas.call('importListings', { items: [L('A', { url: 'https://example.com/1' }), L('=B')] }, a)).created, 2);
+  let list = ok(gas.call('exportListings', {}, a)); assert.deepEqual(list.map((r) => r.data.name), ['A', '=B']); assert.ok(list.every((r) => r.visibility === 'private')); assert.equal(ok(gas.call('exportListings', {}, b)).length, 0);
+  ok(gas.call('updateRecord', { recordId: list[0].recordId, visibility: 'members' }, a));
+  assert.deepEqual(ok(gas.call('importListings', { items: [{ ...L('A2'), recordId: list[0].recordId, visibility: 'public' }, L('C')] }, a)), { created: 1, updated: 1 });
+  const after = ok(gas.call('exportListings', {}, a)); assert.equal(after.length, 3); assert.equal(after.find((r) => r.recordId === list[0].recordId).visibility, 'members'); assert.equal(ok(gas.call('getRecord', { recordId: list[0].recordId }, b)).title, 'A2');
+  const snap = JSON.stringify(gas.sheets.Records.d);
+  ng(gas.call('importListings', { items: [L('D'), { ...L(''), line: 5 }] }, a), 'INPUT'); ng(gas.call('importListings', { items: [L('D'), { ...L('x'), recordId: list[0].recordId }] }, b), 'NOT_FOUND');
+  ng(gas.call('importListings', { items: [L('D'), { ...L('x'), recordId: 'constructor' }] }, a), 'NOT_FOUND'); ng(gas.call('importListings', { items: Array(299).fill(L('E')) }, a), 'LIMIT'); ng(gas.call('importListings', { items: [null] }, a), 'INPUT');
+  assert.equal(JSON.stringify(gas.sheets.Records.d), snap);
+});
+
+test('スプレッドシートのURL：公開された表だけを、ログインなしで読む', () => {
+  const id = 'A'.repeat(44); let type = 'text/csv; charset=utf-8';
+  const gas = setup({ any: (u) => (u.startsWith('https://docs.google.com/') ? { body: '物件名,価格\nA,1', headers: { 'Content-Type': type } } : null) }), a = member(gas, 'a@example.com', 'a');
+  assert.match(ok(gas.call('readSheet', { url: `https://docs.google.com/spreadsheets/d/${id}/edit?gid=12#gid=12` }, a)).csv, /物件名/);
+  const q = gas.requests.at(-1); assert.equal(q.url, `https://docs.google.com/spreadsheets/d/${id}/export?format=csv&gid=12`); assert.equal(q.headers, undefined);
+  type = 'text/html'; ng(gas.call('readSheet', { url: `https://docs.google.com/spreadsheets/d/${id}/edit` }, a), 'INPUT');
+  const n = gas.requests.length; for (const u of ['https://evil.example/spreadsheets/d/' + id, 'https://docs.google.com.evil.example/spreadsheets/d/' + id, 'x']) ng(gas.call('readSheet', { url: u }, a), 'INPUT'); assert.equal(gas.requests.length, n);
+});
+
+test('表の読み取り：書き出した表がそのまま戻り、見出しや書き方の違いも読める', () => {
+  const vm = require('vm'), w = { Souba: { h() {}, ApiError: class extends Error { constructor(c, m) { super(m); this.code = c; } } } };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../frontend/js/sheet.js'), 'utf8'), { window: w });
+  const s = w.Souba._sheet, base = { deal: 'buy', kind: 'house', price: '5,880万円', url: 'https://example.com/1', address: '東有馬4丁目', layout: '4LDK', size: '94㎡', station: '', status: '内見予定' };
+  const cur = [{ recordId: 'id1', data: { ...base, name: '=A"家"' }, note: '1行目\n2行目\tタブ', visibility: 'private' }, { recordId: 'id2', data: { ...base, name: 'B', url: '' }, note: '', visibility: 'public' }];
+  const tsv = s.toTsv(cur); assert.ok(tsv.includes("'=A"));
+  assert.deepEqual([...s.plan(s.parseText(tsv, '\t'), cur)].map((r) => r.type), ['same', 'same']);
+  const p = s.plan(s.parseText(tsv.replace(/5,880万円/, '5,680万円') + '\nC\t12万円\t見て https://example.com/9 ね\nD\t1\thttps://example.com/9\nE\t\tURLなし\n\t5万円\nF\t1\t\t\t\t\t\t\t\t\t\tbad-id', '\t'), cur);
+  assert.deepEqual([...p].map((r) => r.type), ['update', 'same', 'new', 'dup', 'error', 'error', 'error']); assert.equal(p[0].changes[0], '価格・家賃：5,880万円 → 5,680万円'); assert.equal(p[2].listing.deal, 'rent'); assert.equal(p[2].listing.url, 'https://example.com/9');
+  const q = s.plan(s.parseText('わたしの表\n名称,家賃,住所,面積,種別\nハイツ,123000,川崎市,30,アパート\n家,,,,一戸建て\n変,,,,城', ','), []);
+  assert.deepEqual([...q].map((r) => r.type), ['new', 'new', 'error']); assert.equal(q[0].listing.price, '123,000円'); assert.equal(q[0].listing.deal, 'rent'); assert.equal(q[1].listing.kind, 'house'); assert.equal(q[0].line, 3);
+  for (const [t, d] of [['5,880万円', 'buy'], ['1億2,000万円', 'buy'], ['12.5万円', 'rent'], ['85,000円', 'rent'], ['', 'buy']]) assert.equal(s.guessDeal(t), d, t);
+  assert.throws(() => s.plan(s.parseText('a,b\n1,2', ','), [])); assert.equal(s.cellIn({ text: { richText: [{ text: 'x' }] }, hyperlink: 'https://e' }).t, 'x');
+});

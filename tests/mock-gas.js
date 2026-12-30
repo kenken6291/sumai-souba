@@ -9,7 +9,7 @@ function createGas(opt = {}) {
   const conv = (v) => (typeof v === 'string' && v[0] === "'" ? v.slice(1) : typeof v === 'string' && v[0] === '=' ? '#FORMULA' : v);
   const mkSheet = () => {
     const d = [];
-    return { d, getDataRange: () => ({ getValues: () => d.map((r) => [...r]) }), appendRow: (r) => { d.push(r.map(conv)); }, setFrozenRows() {}, deleteRow: (n) => { d.splice(n - 1, 1); },
+    return { d, getDataRange: () => ({ getValues: () => d.map((r) => [...r]) }), appendRow: (r) => { d.push(r.map(conv)); }, setFrozenRows() {}, getMaxRows: () => 1000, insertRowsAfter() {}, deleteRow: (n) => { d.splice(n - 1, 1); },
       getRange: (r, c) => ({ setValue: (v) => { d[r - 1][c - 1] = conv(v); }, setValues: (vs) => vs.forEach((row, i) => { d[r - 1 + i] = d[r - 1 + i] || []; row.forEach((v, j) => { d[r - 1 + i][c - 1 + j] = conv(v); }); }) }) };
   };
   const ss = { getId: () => 'SS', getSheetByName: (n) => sheets[n] || null, insertSheet: (n) => (sheets[n] = mkSheet()) };

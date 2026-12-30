@@ -136,3 +136,5 @@ details { margin-bottom: .8rem; } summary { cursor: pointer; font-weight: 700; p
 details.panel > summary { font-size: 1.05rem; padding: 0; min-height: 0; }
 details.panel[open] > summary { margin-bottom: .8rem; }
 @media (max-width: 760px) { nav button { font-size: .76rem; } }
+
+.plan { max-height: 26rem; overflow: auto; margin-bottom: 1rem; border: 1px solid var(--line); } .plan .wrap { white-space: normal; min-width: 18rem; } .plan .bad td { background: var(--mark-tint); } .plan th { position: sticky; top: 0; background: var(--tint); }

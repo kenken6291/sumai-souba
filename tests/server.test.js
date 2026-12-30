@@ -242,3 +242,19 @@ test('さがした物件の記録：本人だけ。リンクは残さず、2年�
   ok(gas.call('deleteFind', { findId: g }, a)); ok(gas.call('saveFind', { resultId: id, deal: 'rent', text: 'y' }, a));
   ok(gas.call('deleteAccount', { password: 'newpass123' }, a)); assert.equal(gas.sheets.Finds.d.length, 1);
 });
+
+test('気になる物件：登録・編集・公開範囲・URLの検査', () => {
+  const gas = setup(), a = member(gas, 'a@example.com', '親'), b = member(gas, 'b@example.com', '子'), c = member(gas, 'c@example.com', '他人');
+  ng(gas.call('saveListing', { listing: { name: '' } }, a), 'INPUT'); ng(gas.call('saveListing', { listing: { name: 'x', url: 'javascript:alert(1)' } }, a), 'INPUT'); ng(gas.call('saveListing', { listing: { name: 'x' } }), 'AUTH');
+  const id = ok(gas.call('saveListing', { listing: { name: '新築戸建', deal: 'buy', kind: 'house', price: '5,880万円', url: '【サイト】新築戸建 https://example.com/p/1?a=2 より', status: '変な値' }, note: '日当たり良好' }, a)).recordId;
+  let r = ok(gas.call('getRecord', { recordId: id }, a)); assert.equal(r.visibility, 'private'); assert.equal(r.data.url, 'https://example.com/p/1?a=2'); assert.equal(r.data.status, '検討中');
+  const seen = () => [undefined, b, c].map((t) => gas.call('getRecord', { recordId: id }, t).ok);
+  assert.deepEqual(seen(), [false, false, false]);
+  const code = ok(gas.call('listMembers', { recordId: id }, a)).find((m) => m.nickname === '子').code;
+  ok(gas.call('setShare', { recordId: id, code, on: true }, a)); ok(gas.call('updateRecord', { recordId: id, visibility: 'selected' }, a)); assert.deepEqual(seen(), [false, true, false]);
+  ok(gas.call('updateRecord', { recordId: id, listing: { ...r.data, name: '新築戸建A', status: '内見予定' }, note: '土曜' }, a));
+  r = ok(gas.call('getRecord', { recordId: id }, b)); assert.equal(r.title, '新築戸建A'); assert.equal(r.data.status, '内見予定'); assert.equal(r.note, '土曜');
+  ng(gas.call('updateRecord', { recordId: id, listing: { name: 'y' } }, b), 'NOT_FOUND');
+  ok(gas.call('saveEvent', { event: { title: '見学会' } }, a)); assert.equal(ok(gas.call('listRecords', { scope: 'mine', kind: 'listing' }, a)).length, 1); assert.equal(ok(gas.call('listRecords', { scope: 'mine' }, a)).length, 2);
+  assert.match(ok(gas.call('listRecords', { scope: 'shared' }, b))[0].summary, /内見予定 売買 5,880万円/);
+});

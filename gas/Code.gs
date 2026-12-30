@@ -16,7 +16,7 @@
  * 最初に setup を1回実行してください。
  */
 
-const SERVER_VERSION = '1.2.0';
+const SERVER_VERSION = '1.3.0';
 const CONSENT_VERSION = '2026-12-30';
 const CONSENT_KEYS = ['notice', 'disclaimer', 'responsibility', 'dispute'];
 
@@ -88,6 +88,7 @@ const ACTIONS = {
   extractEvent: { login: 'user', fn: extractEvent_ },
   saveProperty: { login: 'user', fn: saveProperty_ },
   saveEvent: { login: 'user', fn: saveEvent_ },
+  saveListing: { login: 'user', fn: saveListing_ },
   updateRecord: { login: 'user', fn: updateRecord_ },
   deleteRecord: { login: 'user', fn: deleteRecord_ },
   listMembers: { login: 'user', fn: listMembers_ },
@@ -1401,6 +1402,32 @@ function saveEvent_(p, user) {
   return { recordId: id };
 }
 
+/* ---- 気になる物件（会員が自分で入力する。公開範囲と共有はほかの記録と同じ） ---- */
+const LISTING_STATUS = ['検討中', '問い合わせ済み', '内見予定', '内見済み', '見送り', '決定'];
+
+function cleanListing_(o) {
+  // 「物件名 https://…」のような共有文を貼っても、URLだけを取り出す
+  const m = String(o.url || '').match(/https?:\/\/[^\s<>"'「」、。]+/);
+  if (String(o.url || '').trim() && !m) throw err_('INPUT', '物件ページのURLは、https:// から始まるものを貼ってください。');
+  const v = {
+    name: cleanText_(o.name, 60), deal: o.deal === 'buy' ? 'buy' : 'rent', kind: Object.prototype.hasOwnProperty.call(KINDS, String(o.kind)) ? String(o.kind) : 'condo',
+    price: cleanText_(o.price, 40), url: m ? m[0].slice(0, 1000) : '', address: cleanText_(o.address, 120), layout: cleanText_(o.layout, 20),
+    size: cleanText_(o.size, 20), station: cleanText_(o.station, 60), status: LISTING_STATUS.indexOf(o.status) >= 0 ? o.status : LISTING_STATUS[0]
+  };
+  if (!v.name) throw err_('INPUT', '物件名を入力してください。');
+  return v;
+}
+
+function saveListing_(p, user) {
+  const v = cleanListing_(p.listing || {});
+  const id = Utilities.getUuid();
+  locked_(function () {
+    limitRecords_(user);
+    insert_('Records', { record_id: id, owner_id: user.user_id, kind: 'listing', title: v.name, note: cleanText_(p.note, 1000), visibility: 'private', show_detail: '', data_json: JSON.stringify(v), created_at: now_(), updated_at: now_() });
+  });
+  return { recordId: id };
+}
+
 function updateRecord_(p, user) {
   return locked_(function () {
     const r = ownRecord_(p.recordId, user);
@@ -1416,6 +1443,10 @@ function updateRecord_(p, user) {
       if (!ev.title) throw err_('INPUT', 'イベント名を入力してください。');
       patch.data_json = JSON.stringify(ev);
       patch.title = ev.title;
+    } else if (r.kind === 'listing' && p.listing) {
+      const v = cleanListing_(p.listing);
+      patch.data_json = JSON.stringify(v);
+      patch.title = v.name;
     } else if (p.title !== undefined) {
       patch.title = cleanText_(p.title, 60);
       if (!patch.title) throw err_('INPUT', '名前を入力してください。');
@@ -1440,11 +1471,12 @@ function listRecords_(p, user) {
   const scope = String(p.scope || 'mine');
   if (['mine', 'shared', 'members', 'public'].indexOf(scope) < 0) throw err_('INPUT', '一覧の種類が違います。');
   if (!user && scope !== 'public') throw err_('AUTH', 'ログインすると見られます。');
+  const kind = String(p.kind || '');
   const shares = scope === 'shared' ? rows_('Shares') : [];
   const names = {};
   rows_('Users').forEach(function (u) { if (u.status === 'active') names[u.user_id] = u.nickname; });
   return rows_('Records').filter(function (r) {
-    if (!names[r.owner_id]) return false;
+    if (!names[r.owner_id] || (kind && r.kind !== kind)) return false;
     if (scope === 'mine') return r.owner_id === user.user_id;
     if (user && r.owner_id === user.user_id) return false;
     return r.visibility === (scope === 'shared' ? 'selected' : scope) && canView_(r, user, shares);
@@ -1452,7 +1484,8 @@ function listRecords_(p, user) {
     const d = JSON.parse(r.data_json), own = !!user && r.owner_id === user.user_id;
     return {
       recordId: r.record_id, kind: r.kind, title: r.title, visibility: own ? r.visibility : undefined, owner: names[r.owner_id], updatedAt: r.updated_at,
-      summary: r.kind === 'event' ? [d.date, d.startTime, d.place].filter(String).join(' ')
+      summary: r.kind === 'listing' ? [d.status, d.deal === 'rent' ? '賃貸' : '売買', d.price, d.layout, d.address].filter(String).join(' ')
+        : r.kind === 'event' ? [d.date, d.startTime, d.place].filter(String).join(' ')
         : [d.place.area, d.estimate ? '推定 約' + yen_(d.estimate.mid) : ''].filter(String).join(' ')
     };
   });

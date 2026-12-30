@@ -127,7 +127,9 @@
     }) }, label);
     return h('section', { class: 'panel block noprint' }, h('h2', {}, '募集中の物件'), h('p', {}, `${r.place.pref}${r.place.city}で募集中の物件を、各サイトで開きます。`),
       h('div', { class: 'finds' }, h('div', {}, h('h3', {}, '借りる'), all.filter((x) => x.kind === 'rent').map(line)), h('div', {}, h('h3', {}, '買う'), buy.map(line))),
-      own && [h('h3', {}, 'AIに探してもらう'), h('p', { class: 'sub' }, `${r.place.town || r.place.city}の近くで募集中の物件を、ここに一覧で表示します。`), h('div', { class: 'row field' }, search('rent', '賃貸を探す'), search('buy', '販売中を探す')), out]);
+      own && [h('h3', {}, 'AIに探してもらう'), h('p', { class: 'sub' }, `${r.place.town || r.place.city}の近くで募集中の物件を、ここに一覧で表示します。`), h('div', { class: 'row field' }, search('rent', '賃貸を探す'), search('buy', '販売中を探す')), out,
+        h('h3', { style: { 'margin-top': '1.2rem' } }, '家族や友人に見せたい物件があったら'), h('p', { class: 'sub' }, '物件名・価格・URLを登録すると、選んだ人に公開したり、LINEで送ったりできます。'),
+        h('button', { class: 'btn-quiet', type: 'button', onclick: () => window.dispatchEvent(new CustomEvent('souba:addlisting', { detail: { address: r.place.area, kind: r.spec.kind } })) }, '気になる物件を登録する')]);
   }
 
   /* ---------- 地図 ---------- */

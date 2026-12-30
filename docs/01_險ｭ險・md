@@ -40,7 +40,7 @@ sumai-souba/
 |---|---|---|
 | Users | user_id, email, nickname, member_code, pw_salt, pw_hash, must_change, temp_salt, temp_hash, temp_expires, status, listed, consent_version, consent_at, fail_count, lock_until, created_at, last_login_at | パスワードはハッシュだけを保存。`status` を `stopped` にすると利用停止 |
 | Sessions | token_hash, user_id, force_change, expires_at | 有効24時間 |
-| Records | record_id, owner_id, kind, title, note, visibility, show_detail, data_json, photo_id, created_at, updated_at | kind は property／event。visibility の初期値は private |
+| Records | record_id, owner_id, kind, title, note, visibility, show_detail, data_json, photo_id, created_at, updated_at | kind は property（相場）／event（イベント）／listing（気になる物件）。visibility の初期値は private |
 | Shares | record_id, user_id, created_at | 指定した会員 |
 | Files | file_id, owner_id, record_id, drive_id, name, mime, size, created_at | Drive上のファイル |
 | Usage | day, user_id, count | AIの1日の利用回数 |
@@ -85,6 +85,8 @@ SUUMOなどの大手サイトには、個人が使える物件データの公開
 - **探した結果の記録**：利用条件で認められている範囲に合わせ、文章だけを、本人が見返すために、2年まで保存します（Finds シート）。リンクと検索候補は保存せず、共有・読み上げもしません。
 
 `gemini-helium` のGoogle検索は、有料枠のAPIキーが必要な場合があります。使えないときは一覧ボタンを案内します。
+
+**気になる物件**は、会員が自分で入力した内容だけを保存します。AIの検索結果を自動で写すことはしません（検索結果は共有できない決まりのため）。入力した内容なので、公開範囲・指定会員・LINE共有が使えます。
 
 ## 8. Google Earth Studio
 

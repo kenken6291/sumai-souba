@@ -28,7 +28,7 @@
     }
   }
 
-  const TABS = [['search', 'しらべる', searchView], ['event', 'イベント', () => eventView()], ['records', '記録', () => recordsView('mine')], ['guide', '使い方', guideView], ['settings', '設定', settingsView]];
+  const TABS = [['search', 'しらべる', searchView], ['listing', '物件', () => listingsView()], ['event', 'イベント', () => eventView()], ['records', '記録', () => recordsView('mine')], ['guide', '使い方', guideView], ['settings', '設定', settingsView]];
   function header(cur) {
     $top.hidden = false;
     const tabs = me ? TABS : [['public', '公開中', () => recordsView('public')], ['guide', '使い方', guideView], ['login', 'ログイン', () => loginView()]];
@@ -185,7 +185,51 @@
       h('section', { class: 'panel' }, h('h2', {}, 'イベントの内容'), ef.el));
   }
 
+  /* ---------- 気になる物件 ---------- */
+  const STATUS = ['検討中', '問い合わせ済み', '内見予定', '内見済み', '見送り', '決定'], DEALS = [['rent', '賃貸'], ['buy', '売買']];
+  const link = (u) => (/^https?:\/\//.test(u || '') ? u : '');
+
+  function listingForm(init, note, submitLabel, onSubmit) {
+    const v = Object.assign({ name: '', deal: 'buy', kind: 'condo', price: '', url: '', address: '', layout: '', size: '', station: '', status: STATUS[0] }, init);
+    const mk = (k, max, ph, more) => h('input', { type: 'text', value: v[k], maxlength: max, placeholder: ph, ...more });
+    const f = { name: mk('name', '60', '例：東有馬4丁目 新築戸建'), price: mk('price', '40', '例：5,880万円、家賃12万円'), url: mk('url', '1200', 'https://…', { inputmode: 'url', autocapitalize: 'none' }),
+      address: mk('address', '120', '例：川崎市宮前区東有馬4丁目'), layout: mk('layout', '20', '例：3LDK'), size: mk('size', '20', '例：94㎡'), station: mk('station', '60', '例：鷺沼駅 バス12分') };
+    f.name.required = true;
+    const status = h('select', {}, STATUS.map((s) => h('option', { value: s, selected: s === v.status }, s)));
+    const memo = h('textarea', { rows: '3', maxlength: '1000', placeholder: '例：日当たりがよさそう。土曜に内見したい' }); memo.value = note || '';
+    return form((b) => { S.stopListening(); onSubmit(b, { ...Object.fromEntries(Object.entries(f).map(([k, i]) => [k, i.value])), deal: v.deal, kind: v.kind, status: status.value }, memo.value); },
+      field('l-name', '物件名', f.name, S.micButton(f.name)), field('l-price', '価格・家賃', f.price, S.micButton(f.price)), field('l-url', '物件ページのURL', f.url),
+      S.segment('借りる・買う', DEALS, v.deal, (x) => { v.deal = x; }), S.segment('種類', Object.entries(S.KIND), v.kind, (x) => { v.kind = x; }),
+      field('l-address', '所在地', f.address, S.micButton(f.address)), h('div', { class: 'grid2' }, field('l-layout', '間取り', f.layout), field('l-size', '広さ', f.size), field('l-status', '進み具合', status)),
+      field('l-station', '最寄り駅', f.station, S.micButton(f.station)), field('l-memo', 'メモ（公開した相手にも表示されます）', memo, S.micButton(memo)),
+      h('button', { class: 'btn', type: 'submit' }, submitLabel));
+  }
+
+  function listingsView(init) {
+    header('listing');
+    load(() => call('listRecords', { scope: 'mine', kind: 'listing' }), (list) => {
+      const box = h('details', { class: 'panel', open: !!init || !list.length }, h('summary', {}, '気になる物件を登録する'), h('p', { class: 'sub' }, '物件名だけでも登録できます。登録したときは非公開で、次の画面で公開範囲を選べます。'),
+        listingForm(init, '', '登録する', (b, v, note) => busy(b, '登録中…', async () => { const r = await call('saveListing', { listing: v, note }); toast('登録しました。公開範囲は非公開です。'); detailView(r.recordId); })));
+      show(h('h1', {}, '気になる物件'), box, list.length ? h('ul', { class: 'list' }, list.map((r) => recordItem(r, 'mine'))) : '');
+      if (init) document.getElementById('l-name').focus();
+    });
+  }
+
+  function listingDetail(r) {
+    const d = r.data, u = link(d.url);
+    const rows = [['進み具合', d.status], [d.deal === 'rent' ? '家賃' : '価格', d.price], ['種類', (d.deal === 'rent' ? '賃貸' : '売買') + '・' + S.KIND[d.kind]], ['所在地', d.address], ['間取り', d.layout], ['広さ', d.size], ['最寄り駅', d.station], ['メモ', r.note && withLinks(r.note)]].filter((x) => x[1]);
+    return h('section', { class: 'panel' }, h('dl', { class: 'facts' }, rows.map(([k, v]) => [h('dt', {}, k), h('dd', {}, v)])),
+      h('div', { class: 'row' }, u && h('a', { class: 'btn', href: u, target: '_blank', rel: 'noopener noreferrer' }, '物件ページを開く'),
+        d.address && h('a', { class: 'btn-quiet', href: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(d.address), target: '_blank', rel: 'noopener' }, 'Googleマップで見る'),
+        me && d.address && h('button', { class: 'btn-quiet', type: 'button', onclick: () => { draft = { input: d.address, kind: d.kind, area: '', floor: '', year: '' }; lastResult = null; clearUrl(); searchView(); } }, 'この場所の相場をしらべる')),
+      u && h('p', { class: 'sub', style: { 'margin-top': '.8rem' } }, `リンク先：${new URL(u).hostname}　登録した人が入力した内容です。最新の状況はリンク先で確かめてください。`));
+  }
+
   /* ---------- 記録 ---------- */
+  const KIND_LABEL = { event: 'イベント', property: '相場', listing: '物件' };
+  const recordItem = (r, scope) => h('li', {}, h('button', { class: 'item', type: 'button', onclick: () => detailView(r.recordId) },
+    h('span', {}, h('b', {}, r.title), h('span', { class: 'sub' }, KIND_LABEL[r.kind] + '　' + r.summary + (scope === 'mine' ? '' : `　${r.owner}さん`))),
+    r.visibility && h('span', { class: 'tag' + (r.visibility === 'private' ? '' : ' open') }, VIS[r.visibility])));
   const SCOPES = [['mine', '自分の記録'], ['shared', '自分あて'], ['members', '会員に公開'], ['public', '全体に公開'], ['finds', 'さがした物件'], ['files', 'Driveのファイル']];
   function recordsView(scope) {
     header(me ? 'records' : 'public');
@@ -193,10 +237,8 @@
     const head = [h('h1', {}, me ? '記録' : '公開中の記録'), pickScope];
     if (scope === 'finds') { load(() => call('listFinds'), (list) => show(head, findsList(list))); return; }
     if (scope === 'files') { load(() => call('listFiles'), (list) => show(head, filesList(list))); return; }
-    const empty = { mine: 'まだ記録がありません。「しらべる」か「イベント」から保存できます。', shared: 'あなたを指定して公開された記録は、まだありません。', members: '会員に公開された記録は、まだありません。', public: '全体に公開された記録は、まだありません。' }[scope];
-    load(() => call('listRecords', { scope }), (list) => show(head, list.length ? h('ul', { class: 'list' }, list.map((r) => h('li', {}, h('button', { class: 'item', type: 'button', onclick: () => detailView(r.recordId) },
-      h('span', {}, h('b', {}, r.title), h('span', { class: 'sub' }, (r.kind === 'event' ? 'イベント　' : '相場　') + r.summary + (scope === 'mine' ? '' : `　${r.owner}さん`))),
-      r.visibility && h('span', { class: 'tag' + (r.visibility === 'private' ? '' : ' open') }, VIS[r.visibility]))))) : h('div', { class: 'empty' }, empty)));
+    const empty = { mine: 'まだ記録がありません。「しらべる」「物件」「イベント」から保存できます。', shared: 'あなたを指定して公開された記録は、まだありません。', members: '会員に公開された記録は、まだありません。', public: '全体に公開された記録は、まだありません。' }[scope];
+    load(() => call('listRecords', { scope }), (list) => show(head, list.length ? h('ul', { class: 'list' }, list.map((r) => recordItem(r, scope))) : h('div', { class: 'empty' }, empty)));
   }
 
   /** メモの中のURLを押せるようにする */
@@ -204,7 +246,7 @@
 
   function findsList(list) {
     if (!list.length) return h('div', { class: 'empty' }, '「しらべる」の結果で「賃貸を探す」か「販売中を探す」を押し、「この結果を記録する」を選ぶと、ここに並びます。');
-    return [h('p', { class: 'sub' }, 'あなただけが見られます。Google検索の決まりにより、共有はできず、2年たつと自動で消えます。金額や募集の状況は、記録した日のものです。'), list.map((f) => {
+    return [h('p', { class: 'sub' }, 'あなただけが見られます。Google検索の決まりにより、共有はできず、2年たつと自動で消えます。家族に見せたい物件は「気になる物件」に登録してください。金額や募集の状況は、記録した日のものです。'), list.map((f) => {
       const memo = h('div'), drawMemo = () => memo.replaceChildren(...(f.note ? [h('p', { class: 'find-note' }, h('b', {}, 'メモ　'), withLinks(f.note))] : []));
       drawMemo();
       const note = h('textarea', { rows: '3', maxlength: '1000', placeholder: '例：1件目を内見したい。物件ページのURL' }); note.value = f.note;
@@ -212,6 +254,7 @@
       return h('section', { class: 'panel' }, h('h2', {}, f.area + 'の' + (f.deal === 'rent' ? '賃貸' : '販売中の' + S.KIND[f.kind])), h('p', { class: 'sub' }, fmt.date(f.createdAt) + 'に記録'), h('p', { class: 'talk' }, f.text), memo,
         h('details', {}, h('summary', {}, f.note ? 'メモを直す' : 'メモを書く'), form((b) => { S.stopListening(); busy(b, '保存中…', async () => { await call('updateFind', { findId: f.findId, note: note.value }); f.note = note.value.trim(); drawMemo(); toast('メモを保存しました。'); }); }, field('fn-' + f.findId, 'メモ', note, S.micButton(note)), h('button', { class: 'btn-quiet', type: 'submit' }, 'メモを保存する'))),
         h('p', {}, `${f.city}の今の募集を見る`), h('div', { class: 'row field' }, links.map((x) => x.sites.map(([n, u]) => h('a', { class: 'btn-quiet', href: u, target: '_blank', rel: 'noopener' }, links.length > 1 ? `${x.label}（${n}）` : n))),
+          h('button', { class: 'btn-quiet', type: 'button', onclick: () => listingsView({ address: f.area, deal: f.deal, kind: f.kind }) }, '気になる物件を登録する'),
           h('button', { class: 'btn-quiet', type: 'button', onclick: () => { draft = { input: f.area, kind: f.kind, area: '', floor: '', year: '' }; lastResult = null; searchView(); } }, 'この町をもう一度しらべる'),
           h('button', { class: 'btn-quiet danger', type: 'button', onclick: (e) => { if (confirm('この記録を削除しますか？')) busy(e.currentTarget, '削除中…', async () => { await call('deleteFind', { findId: f.findId }); toast('削除しました。'); recordsView('finds'); }); } }, '削除')));
     })];
@@ -229,8 +272,8 @@
     load(() => call('getRecord', { recordId: id }), (r) => {
       const url = location.origin + location.pathname + '?r=' + encodeURIComponent(r.recordId);
       if (!r.own) history.replaceState(null, '', url); else clearUrl();
-      const body = r.kind === 'event' ? eventDetail(r) : S.renderResult(r.data, { own: r.own, canSpeak: !!me, ids: () => ({ recordId: r.recordId }) });
-      show(h('h1', {}, r.title), h('p', { class: 'sub' }, `${r.own ? 'あなたの記録' : r.owner + 'さんの記録'}　${fmt.date(r.updatedAt)}更新`), r.own && sharePanel(r, url), body, r.own ? editPanel(r) : r.note && h('section', { class: 'block' }, h('h2', {}, 'メモ'), h('p', { class: 'talk' }, r.note)),
+      const body = r.kind === 'event' ? eventDetail(r) : r.kind === 'listing' ? listingDetail(r) : S.renderResult(r.data, { own: r.own, canSpeak: !!me, ids: () => ({ recordId: r.recordId }) });
+      show(h('h1', {}, r.title), h('p', { class: 'sub' }, `${r.own ? 'あなたの記録' : r.owner + 'さんの記録'}　${fmt.date(r.updatedAt)}更新`), r.own && sharePanel(r, url), body, r.own ? editPanel(r) : r.note && r.kind !== 'listing' && h('section', { class: 'block' }, h('h2', {}, 'メモ'), h('p', { class: 'talk' }, r.note)),
         !me && h('p', {}, h('button', { class: 'btn', type: 'button', onclick: () => loginView() }, 'ログイン・会員登録')));
     });
   }
@@ -247,7 +290,7 @@
   function sharePanel(r, url) {
     const members = h('div'), linkMsg = h('p', { class: 'sub', 'aria-live': 'polite' });
     let vis = r.visibility;
-    const note = () => { linkMsg.textContent = { private: '今は非公開です。リンクを送っても、相手は開けません。', selected: '下で「公開中」にした会員だけが、ログインして開けます。', members: '登録会員が、ログインして開けます。', public: 'リンクを知っている人はだれでも開けます。「公開中の記録」にも並びます。' }[vis]; };
+    const note = () => { linkMsg.textContent = { private: '今は非公開です。リンクを送っても、相手は開けません。', selected: '上で「公開中」にした会員だけが、ログインして開けます。', members: '登録会員が、ログインして開けます。', public: 'リンクを知っている人はだれでも開けます。「公開中の記録」にも並びます。' }[vis]; };
     const detail = h('input', { type: 'checkbox', checked: r.showDetail, onchange: async () => { const v = detail.checked; try { await call('updateRecord', { recordId: r.recordId, showDetail: v }); toast(v ? '番地と正確な位置も見せます。' : '町名までの表示にしました。'); } catch (e) { detail.checked = !v; toast(e.message, true); } } });
     const seg = S.segment('公開範囲', Object.entries(VIS).map(([k, t]) => [k, t, { private: '自分だけ', public: 'ログインなしで見られる', members: '会員なら見られる', selected: '家族・友人などを選ぶ' }[k]]), vis, async (v) => {
       const old = vis;
@@ -272,14 +315,15 @@
       }), field('m-code', '会員コード（相手の「設定」に表示されています）', code), h('button', { class: 'btn-quiet', type: 'submit' }, '追加する'))));
     }
     note(); drawMembers();
-    const text = `${r.title}\n${url}`;
+    const text = [r.title + (r.kind === 'listing' && r.data.price ? '　' + r.data.price : ''), url].join('\n');
     return h('section', { class: 'panel noprint' }, h('h2', {}, '公開範囲と共有'), seg, members, r.kind === 'property' && h('label', { class: 'check' }, detail, 'ほかの人にも番地と正確な位置を見せる（外しておくと町名までの表示）'), linkMsg,
       h('div', { class: 'row' }, h('a', { class: 'btn', href: 'https://line.me/R/msg/text/?' + encodeURIComponent(text), target: '_blank', rel: 'noopener' }, 'LINEで送る'), h('button', { class: 'btn-quiet', type: 'button', onclick: () => S.copy(url, 'リンクをコピーしました。') }, 'リンクをコピー'),
         navigator.share && h('button', { class: 'btn-quiet', type: 'button', onclick: () => navigator.share({ title: r.title, url }).catch(() => {}) }, 'ほかのアプリで送る')));
   }
 
   function editPanel(r) {
-    const del = h('button', { class: 'btn-quiet danger', type: 'button', onclick: (e) => { if (confirm('この記録と、いっしょに保存したファイルを削除します。よろしいですか？')) busy(e.currentTarget, '削除中…', async () => { await call('deleteRecord', { recordId: r.recordId }); toast('削除しました。'); recordsView('mine'); }); } }, 'この記録を削除');
+    const del = h('button', { class: 'btn-quiet danger', type: 'button', onclick: (e) => { if (confirm('この記録と、いっしょに保存したファイルを削除します。よろしいですか？')) busy(e.currentTarget, '削除中…', async () => { await call('deleteRecord', { recordId: r.recordId }); toast('削除しました。'); if (r.kind === 'listing') listingsView(); else recordsView('mine'); }); } }, r.kind === 'listing' ? 'この物件を削除' : 'この記録を削除');
+    if (r.kind === 'listing') return h('section', { class: 'panel noprint' }, h('details', {}, h('summary', {}, '内容を直す'), listingForm(r.data, r.note, '変更を保存する', (b, v, note) => busy(b, '保存中…', async () => { await call('updateRecord', { recordId: r.recordId, listing: v, note }); toast('保存しました。'); detailView(r.recordId); }))), del);
     if (r.kind === 'event') return h('section', { class: 'panel noprint' }, h('details', {}, h('summary', {}, '内容を直す'), eventForm(r.data, '変更を保存する', (b, ev) => busy(b, '保存中…', async () => { await call('updateRecord', { recordId: r.recordId, event: ev }); toast('保存しました。'); detailView(r.recordId); })).el), del);
     const t = h('input', { type: 'text', maxlength: '60', value: r.title, required: true }), n = h('textarea', { rows: '4', maxlength: '1000' }); n.value = r.note;
     return h('section', { class: 'panel noprint' }, h('h2', {}, '名前とメモ'), h('p', { class: 'sub' }, 'メモは、公開した相手にも表示されます。'), form((b) => { S.stopListening(); busy(b, '保存中…', async () => { await call('updateRecord', { recordId: r.recordId, title: t.value, note: n.value }); toast('保存しました。'); }); }, field('r-title', '名前', t, S.micButton(t)), field('r-note', 'メモ', n, S.micButton(n)), h('div', { class: 'row' }, h('button', { class: 'btn', type: 'submit' }, '変更を保存する'), del)));
@@ -312,6 +356,7 @@
         h('p', {}, 'ピンの位置がずれていたら、地図の正しい場所を押して「この地点で調べ直す」を選んでください。')),
       h('section', {}, h('h2', {}, '結果の見方'), h('ul', {}, li('推定価格は、国が公開している実際の取引から、条件の近いものを選んで計算しています。AIの予想ではありません。'), li('「参考度 低め」は、近い条件の取引が少ないという意味です。金額は大まかに見てください。'), li('ものさしの点は1件ずつの取引です。点を押すと、広さや築年が出ます。'), li('賃貸の数字は2023年の国の調査です。今の募集家賃とは差があります。'))),
       h('section', {}, h('h2', {}, '募集中の物件を見る'), h('ul', {}, li('結果の「募集中の物件」で、SUUMOやYahoo!不動産のボタンを押すと、その市区町村の賃貸・販売中の一覧が開きます。'), li('「賃貸を探す」「販売中を探す」を押すと、AIがGoogle検索で見つけた物件を画面に並べます。番号を押すと、もとのページが開きます。'), li('「この結果を記録する」を押すと、「記録」の「さがした物件」に残ります。見られるのは自分だけで、残るのは文章だけです。物件のページは、URLをメモに貼っておくと後から開けます。'), li('募集が終わっていることもあります。問い合わせや契約は、必ずリンク先の不動産会社に確かめてください。'))),
+      h('section', {}, h('h2', {}, '気になる物件を家族や友人と共有する'), h('ul', {}, li('「物件」で、物件名・価格・URLなどを入力して登録します。URLの欄は、サイトの共有文をそのまま貼っても大丈夫です。'), li('登録した画面の「公開範囲と共有」で、見せたい人を選び、「LINEで送る」を押します。'), li('「指定した会員に公開」にすると、選んだ会員だけが、ログインして見られます。会員登録をしていない家族に見せるときは「非登録会員にも公開」にします。この場合、ほかの人にも見えます。'), li('「進み具合」を変えておくと、相手にも今の状況が伝わります。'))),
       h('section', {}, h('h2', {}, '音声入力のコツ'), h('ul', {}, li('「声で入力」を押して話し、終わったら「止める」を押します。途中で考えて黙っても、止めるまで聞き続けます。'), li('初めて使うときは、マイクの使用を許可してください。'), li('住所は「東京都、千代田区、丸の内、一の九の一」のように区切って話すと、聞き取りやすくなります。'), li('ChromeかSafariで使えます。音声はブラウザの提供元で文字に変換されます。'))),
       h('section', {}, h('h2', {}, '写真からイベントを登録する'), h('ul', {}, li('チラシや掲示を、文字がはっきり写るように撮ります。'), li('「AIで読み取る」を押すと、日時・場所・メモが入ります。色の付いた欄は特に確かめてください。'), li('写真はGoogleのGeminiに送って読み取ります。人の顔や個人情報が写り込まないようにしてください。'))),
       h('section', {}, h('h2', {}, '公開範囲の決め方'), h('ul', {}, li(h('b', {}, '非公開'), '：自分だけ。新しい記録は必ずここから始まります。'), li(h('b', {}, '指定した会員に公開'), '：家族や友人などを一覧から選びます。名前の横のボタンを押すたびに、公開と非公開が切り替わります。'), li(h('b', {}, '登録会員に公開'), '：ログインした会員が見られます。'), li(h('b', {}, '非登録会員にも公開'), '：リンクを開いた人はだれでも見られます。')),
@@ -325,6 +370,7 @@
     h('p', {}, '出典：', h('a', { href: 'https://www.reinfolib.mlit.go.jp/', target: '_blank', rel: 'noopener' }, '国土交通省 不動産情報ライブラリ'), '、総務省「令和5年住宅・土地統計調査」（e-Stat）、国土地理院の各データを加工して作成。'),
     h('p', {}, 'このサービスは、国土交通省の不動産情報ライブラリのAPI機能を使用していますが、提供情報の最新性、正確性、完全性等が保証されたものではありません。このサービスは、政府統計総合窓口(e-Stat)のAPI機能を使用していますが、サービスの内容は国によって保証されたものではありません。'));
   window.addEventListener('souba:signedout', () => { me = null; lastResult = null; loginView(); });
+  window.addEventListener('souba:addlisting', (e) => { if (me) listingsView(e.detail); });
   window.addEventListener('souba:mustchange', () => { if (me) { me.mustChange = true; forceChangeView(); } });
 
   (async function start() {

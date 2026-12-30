@@ -115,7 +115,9 @@
     if (!all.length) return null;
     const line = (x) => h('div', { class: 'find-row' }, h('b', {}, x.label), h('span', { class: 'row' }, x.sites.map(([n, u]) => h('a', { class: 'btn-quiet', href: u, target: '_blank', rel: 'noopener', 'aria-label': `${n}で${r.place.city}の${x.label}を見る` }, n))));
     const buy = all.filter((x) => x.kind !== 'rent').sort((a, b) => (b.kind === r.spec.kind) - (a.kind === r.spec.kind)); // しらべた種類を先に
+    let lastDeal = 'buy';
     const search = (deal, label) => h('button', { class: 'btn', type: 'button', onclick: (e) => busy(e.currentTarget, '探しています…', async () => {
+      lastDeal = deal;
       out.replaceChildren(h('p', { class: 'sub' }, '募集中の物件をGoogle検索で探しています。1分ほどかかることがあります。'));
       let d;
       try { d = await call('findListings', { ...ids(), ...aiOptions(), deal }); } catch (x) { out.replaceChildren(h('p', { class: 'notice' }, x.message)); return; }
@@ -123,13 +125,13 @@
       out.replaceChildren(h('h3', {}, label), groundedText(d), h('ol', { class: 'sources' }, d.sources.map((s, i) => s && h('li', { value: i + 1 }, h('a', { href: s.url, target: '_blank', rel: 'noopener' }, s.title)))), sug || '',
         h('p', { class: 'sub' }, 'AIがGoogle検索で見つけた内容です。募集が終わっていたり、金額が変わっていたりすることがあるので、必ずリンク先で確かめてください。'),
         h('button', { class: 'btn', type: 'button', onclick: (ev) => { const b = ev.currentTarget; busy(b, '記録中…', async () => { await call('saveFind', { ...ids(), deal, text: d.text }); b.replaceWith(h('p', { role: 'status' }, h('b', {}, '記録しました。'), '「記録」の「さがした物件」で見返せます。')); }); } }, 'この結果を記録する'),
-        h('p', { class: 'sub' }, '残るのは文章だけで、リンクは残りません。リンクも残したい物件は、リンク先のURLを「気になる物件」に登録してください。いくつもあるときは、「物件」からExcelでまとめて登録できます。'));
+        h('p', { class: 'sub' }, '残るのは文章だけで、リンクは残りません。リンクも残したい物件は、下の「気になる物件を登録する」から登録してください。'));
     }) }, label);
     return h('section', { class: 'panel block noprint' }, h('h2', {}, '募集中の物件'), h('p', {}, `${r.place.pref}${r.place.city}で募集中の物件を、各サイトで開きます。`),
       h('div', { class: 'finds' }, h('div', {}, h('h3', {}, '借りる'), all.filter((x) => x.kind === 'rent').map(line)), h('div', {}, h('h3', {}, '買う'), buy.map(line))),
       own && [h('h3', {}, 'AIに探してもらう'), h('p', { class: 'sub' }, `${r.place.town || r.place.city}の近くで募集中の物件を、ここに一覧で表示します。`), h('div', { class: 'row field' }, search('rent', '賃貸を探す'), search('buy', '販売中を探す')), out,
-        h('h3', { style: { 'margin-top': '1.2rem' } }, '家族や友人に見せたい物件があったら'), h('p', { class: 'sub' }, '物件名・価格・URLを登録すると、選んだ人に公開したり、LINEで送ったりできます。'),
-        h('button', { class: 'btn-quiet', type: 'button', onclick: () => window.dispatchEvent(new CustomEvent('souba:addlisting', { detail: { address: r.place.area, kind: r.spec.kind } })) }, '気になる物件を登録する')]);
+        h('h3', { style: { 'margin-top': '1.2rem' } }, '家族や友人に見せたい物件があったら'), h('p', { class: 'sub' }, '番号のリンクで物件ページを開き、ページの文章か画面の画像を貼り付けると、AIが価格や間取りを読み取って入力します。登録した物件は、選んだ人に公開したり、LINEで送ったりできます。'),
+        h('button', { class: 'btn-quiet', type: 'button', onclick: () => window.dispatchEvent(new CustomEvent('souba:addlisting', { detail: { address: r.place.area, kind: r.spec.kind, deal: lastDeal } })) }, '気になる物件を登録する')]);
   }
 
   /* ---------- 地図 ---------- */

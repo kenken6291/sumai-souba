@@ -217,5 +217,5 @@
       result);
   }
 
-  Object.assign(S, { sheetPanel: panel, _sheet: { parseText, plan, toTsv, guessDeal, cellIn, buildBook, readFile } });
+  Object.assign(S, { sheetPanel: panel, dupKeys, _sheet: { parseText, plan, toTsv, guessDeal, cellIn, buildBook, readFile } });
 })();

@@ -205,13 +205,56 @@
       h('button', { class: 'btn', type: 'submit' }, submitLabel));
   }
 
+  /** 物件ページの文章や画像を貼ると、AIが項目を読み取る。1件なら入力欄へ、複数なら選んでまとめて登録 */
+  function autoFill(init, fill) {
+    let photo = null;
+    const url = h('input', { type: 'text', inputmode: 'url', autocapitalize: 'none', maxlength: '1200', placeholder: 'https://…' });
+    const text = h('textarea', { rows: '4', maxlength: '20000', placeholder: '物件ページを開き、Ctrl+A → Ctrl+C でコピーして、ここに Ctrl+V で貼り付けます。画面の画像も貼り付けられます' });
+    const prev = h('div'), out = h('div', { 'aria-live': 'polite' });
+    const setPhoto = async (file) => { try { photo = await S.shrinkImage(file); prev.replaceChildren(h('img', { class: 'photo', style: { 'max-height': '12rem' }, src: photo.preview, alt: '読み取る画像' }), h('button', { class: 'link', type: 'button', onclick: () => { photo = null; prev.replaceChildren(); } }, '画像を外す')); } catch (e) { toast(e.message, true); } };
+    text.addEventListener('paste', (e) => { const f = [...e.clipboardData.files].find((x) => /^image\//.test(x.type)); if (f && !e.clipboardData.getData('text/plain')) { e.preventDefault(); setPhoto(f); } });
+    const lib = h('input', { type: 'file', accept: 'image/*', hidden: true, onchange: (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) setPhoto(f); } });
+    const DEAL = Object.fromEntries(DEALS);
+
+    const choose = async (items) => {
+      const have = new Set((await call('exportListings')).flatMap((r) => S.dupKeys(r.data)));
+      const rows = items.map((x) => { const dup = S.dupKeys(x.listing).some((k) => have.has(k)); return { x, dup, box: h('input', { type: 'checkbox', checked: !dup, 'aria-label': x.listing.name + 'を登録する', onchange: () => upd() }) }; });
+      const go = h('button', { class: 'btn', type: 'button', onclick: (e) => busy(e.currentTarget, '登録中…', async () => { const r = await call('importListings', { items: rows.filter((r) => r.box.checked).map((r) => ({ listing: r.x.listing, note: r.x.note })) }); toast(`${r.created}件を登録しました。公開範囲は非公開です。`); listingsView(); }) });
+      const upd = () => { const n = rows.filter((r) => r.box.checked).length; go.disabled = !n; go.textContent = n ? `${n}件を登録する` : '登録する物件を選んでください'; };
+      upd();
+      const cell = (r, k) => h('td', { class: r.x.unsure.includes(k) ? 'hearing' : null }, r.x.listing[k] || '―');
+      out.replaceChildren(h('h3', {}, `${items.length}件を読み取りました`), h('p', { class: 'sub' }, '登録する物件を選んでください。色の付いたところは、もとのページと見比べてください。登録したあとでも直せます。'),
+        h('div', { class: 'scroll plan', tabindex: '0' }, h('table', {}, h('thead', {}, h('tr', {}, ['登録', '物件名', '価格・家賃', '区分', '間取り', '広さ', '所在地', '最寄り駅'].map((t) => h('th', {}, t)))),
+          h('tbody', {}, rows.map((r) => h('tr', {}, h('td', {}, r.box, r.dup && ' 登録済み'), cell(r, 'name'), cell(r, 'price'), h('td', {}, DEAL[r.x.listing.deal] + '・' + S.KIND[r.x.listing.kind]), cell(r, 'layout'), cell(r, 'size'), cell(r, 'address'), cell(r, 'station')))))), go);
+    };
+
+    const read = h('button', { class: 'btn', type: 'button', onclick: (e) => busy(e.currentTarget, '読み取っています…', async () => {
+      out.replaceChildren();
+      const t = text.value.trim(), u = (url.value.match(/https?:\/\/[^\s<>"'「」、。]+/) || [''])[0];
+      if (!photo && !t) { text.focus(); throw new S.ApiError('INPUT', '物件ページの文章か、画面の画像を貼り付けてください。URLだけでは読み取れません。'); }
+      const { items } = await call('extractListings', { text: photo ? '' : t, image: photo && { mime: photo.mime, data: photo.data }, ...S.aiOptions() });
+      if (items.length > 1) { await choose(items); return; }
+      const { listing: v, note, unsure } = items[0];
+      if (u) v.url = u;
+      if (!v.address && init.address) v.address = init.address;
+      fill(v, note, unsure);
+      out.replaceChildren(h('p', { role: 'status' }, h('b', {}, '下の欄に入力しました。'), 'もとのページと見比べて、よければ「登録する」を押してください。' + (unsure.length ? '色の付いた欄は、特に確かめてください。' : '')));
+    }) }, '読み取って入力する');
+    return h('div', { class: 'auto' }, h('h3', {}, '自動で入力する'), field('af-url', '物件ページのURL', url), field('af-text', '物件ページの文章、または画面の画像', text),
+      h('div', { class: 'row field' }, read, h('button', { class: 'btn-quiet', type: 'button', onclick: () => lib.click() }, '画像・チラシの写真を選ぶ'), lib), prev, out,
+      h('p', { class: 'sub' }, '貼り付けた内容は、読み取りのためGoogleのGeminiに送ります。手で入力するときは、下の欄に書いてください。'));
+  }
+
   function listingsView(init) {
     header('listing');
     load(() => call('listRecords', { scope: 'mine', kind: 'listing' }), (list) => {
+      const formBox = h('div');
+      const drawForm = (v, note) => formBox.replaceChildren(listingForm(v, note, '登録する', (b, x, memo) => busy(b, '登録中…', async () => { const r = await call('saveListing', { listing: x, note: memo }); toast('登録しました。公開範囲は非公開です。'); detailView(r.recordId); })));
+      drawForm(init, '');
       const box = h('details', { class: 'panel', open: !!init || !list.length }, h('summary', {}, '気になる物件を登録する'), h('p', { class: 'sub' }, '物件名だけでも登録できます。登録したときは非公開で、次の画面で公開範囲を選べます。'),
-        listingForm(init, '', '登録する', (b, v, note) => busy(b, '登録中…', async () => { const r = await call('saveListing', { listing: v, note }); toast('登録しました。公開範囲は非公開です。'); detailView(r.recordId); })));
+        autoFill(init || {}, (v, note, unsure) => { drawForm(v, note); unsure.forEach((k) => { const i = document.getElementById('l-' + k); if (i) i.classList.add('hearing'); }); formBox.scrollIntoView({ block: 'start' }); }), formBox);
       show(h('h1', {}, '気になる物件'), box, list.length ? h('ul', { class: 'list' }, list.map((r) => recordItem(r, 'mine'))) : '', h('div', { style: { 'margin-top': '1.5rem' } }, S.sheetPanel(() => listingsView())));
-      if (init) document.getElementById('l-name').focus();
+      if (init) document.getElementById('af-url').focus();
     });
   }
 
@@ -356,7 +399,7 @@
         h('p', {}, 'ピンの位置がずれていたら、地図の正しい場所を押して「この地点で調べ直す」を選んでください。')),
       h('section', {}, h('h2', {}, '結果の見方'), h('ul', {}, li('推定価格は、国が公開している実際の取引から、条件の近いものを選んで計算しています。AIの予想ではありません。'), li('「参考度 低め」は、近い条件の取引が少ないという意味です。金額は大まかに見てください。'), li('ものさしの点は1件ずつの取引です。点を押すと、広さや築年が出ます。'), li('賃貸の数字は2023年の国の調査です。今の募集家賃とは差があります。'))),
       h('section', {}, h('h2', {}, '募集中の物件を見る'), h('ul', {}, li('結果の「募集中の物件」で、SUUMOやYahoo!不動産のボタンを押すと、その市区町村の賃貸・販売中の一覧が開きます。'), li('「賃貸を探す」「販売中を探す」を押すと、AIがGoogle検索で見つけた物件を画面に並べます。番号を押すと、もとのページが開きます。'), li('「この結果を記録する」を押すと、「記録」の「さがした物件」に残ります。見られるのは自分だけで、残るのは文章だけです。物件のページは、URLをメモに貼っておくと後から開けます。'), li('募集が終わっていることもあります。問い合わせや契約は、必ずリンク先の不動産会社に確かめてください。'))),
-      h('section', {}, h('h2', {}, '気になる物件を家族や友人と共有する'), h('ul', {}, li('「物件」で、物件名・価格・URLなどを入力して登録します。URLの欄は、サイトの共有文をそのまま貼っても大丈夫です。'), li('登録した画面の「公開範囲と共有」で、見せたい人を選び、「LINEで送る」を押します。'), li('「指定した会員に公開」にすると、選んだ会員だけが、ログインして見られます。会員登録をしていない家族に見せるときは「非登録会員にも公開」にします。この場合、ほかの人にも見えます。'), li('「進み具合」を変えておくと、相手にも今の状況が伝わります。'))),
+      h('section', {}, h('h2', {}, '気になる物件を家族や友人と共有する'), h('ul', {}, li('物件ページを開いてURLをコピーし、「物件」の「自動で入力する」に貼ります。次にページの文章を全部コピーして貼り、「読み取って入力する」を押すと、価格や間取りが入ります。'), li('スマートフォンでは、画面を撮った画像（スクリーンショット）を選ぶのが簡単です。紙のチラシの写真も読み取れます。手で入力してもかまいません。'), li('登録した画面の「公開範囲と共有」で、見せたい人を選び、「LINEで送る」を押します。'), li('「指定した会員に公開」にすると、選んだ会員だけが、ログインして見られます。会員登録をしていない家族に見せるときは「非登録会員にも公開」にします。この場合、ほかの人にも見えます。'), li('「進み具合」を変えておくと、相手にも今の状況が伝わります。'))),
       h('section', {}, h('h2', {}, 'Excel・スプレッドシートとやり取りする'), h('ul', {}, li('「物件」の「まとめて書き出す・取り込む」を開きます。URLもいっしょに書き出せます。'), li('たくさん登録するときは、先に「Excelに書き出す」で表を作り、物件名とURLなどを書き足してから「Excel・CSVを選ぶ」で取り込みます。'), li('スプレッドシートでは「スプレッドシート用にコピー」を押してA1に貼り付けます。戻すときは、見出しごとコピーして貼り付けます。'), li('管理番号のある行は書き換え、ない行は新しい登録になります。取り込みで物件が消えることはありません。'), li('AIが探した結果の文章は、Googleの決まりでまとめて書き出せません。書き出せるのは、自分で登録した物件と、自分で書いたメモです。'))),
       h('section', {}, h('h2', {}, '音声入力のコツ'), h('ul', {}, li('「声で入力」を押して話し、終わったら「止める」を押します。途中で考えて黙っても、止めるまで聞き続けます。'), li('初めて使うときは、マイクの使用を許可してください。'), li('住所は「東京都、千代田区、丸の内、一の九の一」のように区切って話すと、聞き取りやすくなります。'), li('ChromeかSafariで使えます。音声はブラウザの提供元で文字に変換されます。'))),
       h('section', {}, h('h2', {}, '写真からイベントを登録する'), h('ul', {}, li('チラシや掲示を、文字がはっきり写るように撮ります。'), li('「AIで読み取る」を押すと、日時・場所・メモが入ります。色の付いた欄は特に確かめてください。'), li('写真はGoogleのGeminiに送って読み取ります。人の顔や個人情報が写り込まないようにしてください。'))),

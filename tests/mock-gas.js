@@ -79,6 +79,11 @@ function sampleFetch(over = {}) {
         const t = '丸の内レジデンス、家賃25万円、1LDK、45㎡、東京駅 徒歩6分\n神田ハイツ、家賃18万円、1K、28㎡、神田駅 徒歩4分', end = (s) => Buffer.byteLength(t.slice(0, t.indexOf(s) + s.length));
         return { body: { candidates: [{ content: { parts: [{ text: t }] }, groundingMetadata: { groundingChunks: [{ web: { uri: 'https://example.com/a', title: 'example.com' } }, { web: { uri: 'javascript:alert(1)', title: 'x' } }, { web: { uri: 'https://example.org/b', title: 'example.org' } }], groundingSupports: [{ segment: { endIndex: end('徒歩6分') }, groundingChunkIndices: [0, 1] }, { segment: { startIndex: 5, endIndex: end('徒歩4分') }, groundingChunkIndices: [2] }], searchEntryPoint: { renderedContent: '<div>Google: 丸の内 賃貸</div>' } } }] } };
       }
+      if (/不動産の物件ページ/.test(b.systemInstruction.parts[0].text)) {
+        const src = JSON.stringify(b.contents), one = { name: '東有馬の家', price: '7,280万円', deal: 'buy', kind: 'house', address: '川崎市宮前区東有馬4丁目', layout: '4LDK', size: '94.81㎡', station: '北山田駅 徒歩19分', url: 'https://made-up.example/', note: '2026年築', unsure: ['station', 'x'] };
+        const list = /物件なし/.test(src) ? [] : /一覧/.test(src) ? [one, { name: '宮前ハイツ', price: 9.8, deal: 'rent', kind: 'condo', url: 'https://example.com/h', address: null }, {}] : [one];
+        return { body: { candidates: [{ content: { parts: [{ text: '```json\n' + JSON.stringify(list) + '\n```' }] } }] } };
+      }
       const text = b.generationConfig.responseMimeType ? JSON.stringify({ title: '現地見学会', date: '2027-01-16', startTime: '10:00', endTime: '16:00', place: '千代田区丸の内', memo: '予約不要', unsure: ['date'] }) : '**この地域**のマンションは、近い条件の取引をもとにした目安です。';
       return { body: { candidates: [{ content: { parts: [{ text: '考え中', thought: true }, { text }] } }] } };
     }

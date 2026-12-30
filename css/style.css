@@ -138,3 +138,5 @@ details.panel[open] > summary { margin-bottom: .8rem; }
 @media (max-width: 760px) { nav button { font-size: .76rem; } }
 
 .plan { max-height: 26rem; overflow: auto; margin-bottom: 1rem; border: 1px solid var(--line); } .plan .wrap { white-space: normal; min-width: 18rem; } .plan .bad td { background: var(--mark-tint); } .plan th { position: sticky; top: 0; background: var(--tint); }
+
+.auto { background: var(--tint); border-radius: 4px; padding: 1rem 1.1rem .4rem; margin-bottom: 1.4rem; }

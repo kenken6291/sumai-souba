@@ -296,3 +296,13 @@ test('表の読み取り：書き出した表がそのまま戻り、見出し�
   for (const [t, d] of [['5,880万円', 'buy'], ['1億2,000万円', 'buy'], ['12.5万円', 'rent'], ['85,000円', 'rent'], ['', 'buy']]) assert.equal(s.guessDeal(t), d, t);
   assert.throws(() => s.plan(s.parseText('a,b\n1,2', ','), [])); assert.equal(s.cellIn({ text: { richText: [{ text: 'x' }] }, hyperlink: 'https://e' }).t, 'x');
 });
+
+test('物件ページの読み取り：貼った文章にない数字・URLを見分け、登録はしない', () => {
+  const gas = setup(), a = member(gas, 'a@example.com', 'a'), E = (p) => gas.call('extractListings', p, a);
+  let x = ok(E({ text: '東有馬の家 ７，２８０万円 4LDK 94.81m2 川崎市宮前区' })).items; assert.equal(x.length, 1); assert.equal(x[0].listing.price, '7,280万円'); assert.equal(x[0].listing.url, ''); assert.deepEqual(x[0].unsure, ['station']);
+  assert.deepEqual(ok(E({ text: '東有馬の家 5,880万円 4LDK 94.81㎡' })).items[0].unsure, ['station', 'price']);
+  x = ok(E({ text: '一覧 7,280万円 94.81㎡ 9.8 https://example.com/h' })).items; assert.equal(x.length, 2); assert.equal(x[1].listing.url, 'https://example.com/h'); assert.equal(x[1].listing.price, '9.8');
+  assert.equal(ok(E({ image: { mime: 'image/jpeg', data: 'AAAA' } })).items.length, 1); assert.ok(gas.requests.at(-1).payload.includes('inlineData'));
+  ng(E({ text: '物件なしの文章' }), 'NONE'); ng(E({ text: '' }), 'INPUT'); ng(E({ text: '東有馬の家', mode: 'x' }), 'MODE'); ng(gas.call('extractListings', { text: '東有馬の家' }), 'AUTH');
+  assert.equal(ok(gas.call('exportListings', {}, a)).length, 0); assert.ok(!gas.requests.some((r) => r.url.includes('example.com/h')));
+});
